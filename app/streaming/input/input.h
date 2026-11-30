@@ -7,6 +7,9 @@
 #include "controllerinputstate.h"
 #include "gamescopeinputfocus.h"
 
+#include <QSet>
+#include <QStringList>
+
 struct GamepadState {
     SDL_GameController* controller;
     SDL_JoystickID jsId;

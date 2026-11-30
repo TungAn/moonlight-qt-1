@@ -5,6 +5,8 @@
 #include <QWindow>
 #include <QPointer>
 
+#include <utility>
+
 #include "settings/mappingmanager.h"
 
 #define AXIS_NAVIGATION_REPEAT_DELAY 150

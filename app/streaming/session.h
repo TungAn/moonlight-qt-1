@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QSemaphore>
 #include <QQuickWindow>
 
@@ -191,7 +192,8 @@ private:
     // Qualify VRR presentation for a stream window on `displayIndex`.
     VRR_PARAMETERS qualifyVrr(int displayIndex, int& fallbackReason) const;
 
-    void getWindowDimensions(int& x, int& y,
+    void getWindowDimensions(int desiredWidth, int desiredHeight, bool onlyPixelPerfect,
+                             int& x, int& y,
                              int& width, int& height);
 
     void toggleFullscreen();
