@@ -16,6 +16,8 @@
 #ifdef HAVE_PYROWAVE
 #include "video/pyrowave.h"
 #include "backend/networkbuffers.h"
+
+#include <QHostInfo>
 #include <PyroWave.h>
 #endif
 
@@ -1999,6 +2001,18 @@ bool Session::startConnectionAsync()
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", qPrintable(bufferWarning));
             emitLaunchWarning(bufferWarning);
         }
+
+        // A host that offers to take it sends frames at a share of the slower
+        // wired link rather than across their bitrate window, so they arrive
+        // sooner. Wi-Fi and unknown routes report 0 and keep bitrate pacing.
+        QHostAddress host(m_Computer->activeAddress.address());
+        if (host.isNull()) {
+            const auto resolved = QHostInfo::fromName(m_Computer->activeAddress.address());
+            if (resolved.addresses().size() == 1) host = resolved.addresses().first();
+        }
+        m_StreamConfig.pyrowaveLinkMbps = NetworkBuffers::routedWiredLinkMbps(host);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "PyroWave wired link to the host: %d Mb/s (%s)",
+                    m_StreamConfig.pyrowaveLinkMbps, qPrintable(NetworkBuffers::routedLinkType(host)));
     }
 #endif
 

@@ -138,6 +138,14 @@ HDR 4:4:4 uses `0x04000000`. After setup, decoder and renderer configuration use
 depth and range values. Nonary-derived hosts leave default sequence-header color
 bits, which are normalized from SDP only in record mode.
 
+When DESCRIBE offers `x-ss-pyrowave.linkMbps:1`, Pyrolight answers with the
+speed of its wired Ethernet route to the host (the same detection calibration
+uses) and logs it at launch. Pyroshine then sends each frame at 80% of the
+slower wired link instead of across its bitrate window, so a frame's last
+packet arrives up to most of a frame interval sooner. A Wi-Fi, VPN or unknown
+route sends nothing and keeps the host's bitrate pacing, because an access
+point cannot take a burst at link speed.
+
 The common-c side of these rules, including record critical-prefix metadata in
 `DECODE_UNIT`, is documented in the submodule's `docs/pyrowave.md`. Build the
 application and common-c together.
