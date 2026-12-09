@@ -1,0 +1,55 @@
+---
+name: Build SteamOS AppImage
+
+# build-appimage.yml's Linux x86_64 AppImage (what SteamOS and the Steam Deck
+# run) for this fork's branch: built with the local moonlight-common-c patches
+# applied, with the AppImage and .deb/.rpm/Arch packages uploaded as workflow
+# artifacts instead of publishing a release.
+
+on:
+  push:
+    branches:
+      - pyrolight-windows
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-steamos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Build version
+    runs-on: ubuntu-24.04
+    outputs:
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      release_version: ${{ steps.version.outputs.release_version }}
+    steps:
+      - name: Check out the version file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: app/version.txt
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set build version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < app/version.txt)-tungan.${GITHUB_RUN_NUMBER}"
+          echo "release_version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=v${version}" >> "${GITHUB_OUTPUT}"
+          echo "Building Pyrolight ${version}"
+
+  appimage:
+    name: SteamOS (Linux x86_64) AppImage and packages
+    needs: version
+    uses: ./.github/workflows/build-appimage.yml
+    with:
+      release_tag: ${{ needs.version.outputs.release_tag }}
+      release_version: ${{ needs.version.outputs.release_version }}
+      apply_common_c_patches: true

@@ -12,6 +12,11 @@ on:
         description: Application version derived from the tag (for example, 1.0.0 or 1.0.0-prerelease.1)
         required: true
         type: string
+      apply_common_c_patches:
+        description: Apply patches/moonlight-common-c/*.patch before building
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,6 +36,16 @@ jobs:
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
+
+      # Local fixes to moonlight-common-c, kept here instead of in a fork of it
+      - name: Apply moonlight-common-c patches
+        if: inputs.apply_common_c_patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          for patch in patches/moonlight-common-c/*.patch; do
+            git -C moonlight-common-c/moonlight-common-c apply --verbose "$GITHUB_WORKSPACE/$patch"
+          done
 
       # PyroWave is vendored in Pyroshine (vendor/pyrowave: upstream plus its
       # patch series); build the decoder from that tree at a pinned commit.
