@@ -389,6 +389,12 @@ libplacebo {
     macx {
         SOURCES += streaming/video/ffmpeg-renderers/plvk_objc.mm
     }
+    linux {
+        # Display timing feedback for fixed-refresh pacing
+        DEFINES += HAVE_VULKAN_TIMING
+        SOURCES += streaming/video/ffmpeg-renderers/vulkantiming.cpp
+        HEADERS += streaming/video/ffmpeg-renderers/vulkantiming.h
+    }
 }
 config_EGL {
     message(EGL renderer selected)

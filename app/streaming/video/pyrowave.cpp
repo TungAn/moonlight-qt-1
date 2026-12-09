@@ -245,7 +245,10 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
         Session::get()->getOverlayManager().setOverlayRenderer(m_Renderer.get());
         m_OverlayAttached = true;
         m_VrrRequested = params->vrr.enabled;
-        if (m_VrrRequested) {
+        // Fixed-refresh pacing uses the same worker on a display that is not
+        // varying its refresh.
+        const bool fixedRefresh = !params->vrr.enabled && params->vrr.fixedRefresh;
+        if (m_VrrRequested || fixedRefresh) {
             Vrr::PresentProtection protection = Vrr::PresentProtection::SoftwareFloor;
             m_VrrFallback = Vrr::FallbackReason::UnsupportedRenderer;
             if (m_Renderer->getVrrPresenter(&protection, &m_VrrFallback)) {
@@ -256,6 +259,8 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
                 config.timing = params->vrr.timing;
                 config.reduceJudder = params->vrr.reduceJudder;
                 config.protection = protection;
+                config.fixedRefresh = fixedRefresh;
+                config.fixedRefreshFramePacing = params->vrr.fixedRefreshFramePacing;
                 m_VrrWorker = std::make_unique<Vrr::PacingWorker>(config, static_cast<Vrr::IFramePresenter*>(this), [] { return LiGetMicroseconds(); });
                 m_VrrWorker->setStopStallReporter(Vrr::logStopStall);
                 if (m_VrrWorker->start([] {
@@ -274,8 +279,8 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
                 if (m_DecodeThread.joinable()) {
                     m_VrrFallback = Vrr::FallbackReason::NoFallback;
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "PyroWave VRR presentation active: %d FPS stream on a %d Hz display (%s)",
-                                params->frameRate, params->vrr.displayRefreshHz, m_Renderer->getVrrPresentModeName());
+                                "PyroWave %s active: %d FPS stream on a %d Hz display (%s)",
+                                fixedRefresh ? "fixed-refresh pacing" : "VRR presentation", params->frameRate, params->vrr.displayRefreshHz, m_Renderer->getVrrPresentModeName());
                 }
                 else {
                     m_VrrWorker.reset();
@@ -285,8 +290,8 @@ bool PyroWaveVideoDecoder::initialize(PDECODER_PARAMETERS params)
             }
             if (!m_VrrWorker) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                            "PyroWave VRR presentation unavailable (%s); presenting on decode",
-                            Vrr::fallbackReasonName(m_VrrFallback));
+                            "PyroWave %s unavailable (%s); presenting on decode",
+                            fixedRefresh ? "fixed-refresh pacing" : "VRR presentation", Vrr::fallbackReasonName(m_VrrFallback));
                 // The workers are stopped; present synchronized, not on the
                 // adaptive swapchain prepared for VRR.
                 if (!m_Renderer->restoreSynchronizedPresentation()) {
@@ -895,7 +900,15 @@ void PyroWaveVideoDecoder::logPreparationSplit(const char* title, PreparationSpl
 
 Vrr::PresentResult PyroWaveVideoDecoder::vrrPresent(bool)
 {
-    return {m_Renderer->vrrPresentPrepared()};
+    Vrr::PresentResult result;
+    result.presented = m_Renderer->vrrPresentPrepared();
+    result.presentId = result.presented ? m_Renderer->vrrLastPresentId() : 0;
+    return result;
+}
+
+bool PyroWaveVideoDecoder::vrrPollDisplayed(Vrr::DisplayedPresent& displayed)
+{
+    return m_Renderer->vrrPollDisplayed(displayed);
 }
 
 void PyroWaveVideoDecoder::vrrCancel()

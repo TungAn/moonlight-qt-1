@@ -23,9 +23,11 @@ additionally captures frames as the game presents them; see
 | `pacer/vrr/vrrintervalbuffer.h` | Adaptive playout delay |
 | `pacer/vrr/vrrsmoother.h` | Reduce judder |
 | `pacer/vrr/vrrtimingcontroller.*` | Per-frame targets, presentation protection, late recovery |
+| `pacer/vrr/refreshslots.h` | Fixed-refresh grid, cutoff and lead (Fixed-refresh pacing) |
 | `pacer/vrrpacingworker.*` | Bounded queue, pacing thread, waits, statistics |
 | `pacer/vrrdiagnostics.*` | Overlay and log text |
 | `ffmpeg-renderers/plvk.*` | Vulkan presenter |
+| `ffmpeg-renderers/vulkantiming.*` | Display times of Vulkan presents (Linux) |
 | `pacer/pacer.cpp`, `pyrowave.cpp` | Integration for FFmpeg codecs and PyroWave |
 
 `pacer/` is `app/streaming/video/ffmpeg-renderers/pacer/`. The controller and
@@ -252,6 +254,45 @@ user needs write access to the dock's USB device node. Every outcome is logged
 as `BenQ GR10 preflight result:`; a skipped or failed recovery adds a launch
 warning and the stream starts anyway.
 
+## Fixed-refresh pacing
+
+**Fixed-refresh pacing** (per streaming profile, off by default, Linux only,
+`--fixed-refresh-pacing`/`--no-fixed-refresh-pacing`) uses the VRR pacing
+worker for a session that does not use VRR: V-Sync on, VRR off or not
+qualified, a known refresh rate and a stream frame rate at or below it. The
+design comes from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt).
+The host is not sent `clientVrrRequested`, and the window mode is unchanged.
+
+On a fixed refresh, the compositor shows a frame on the first refresh whose
+cutoff it made. A submission time inside one refresh window never reaches the
+screen, and crossing a cutoff moves the frame by a whole refresh, so
+sub-refresh targets can only add latency. Instead:
+
+- The Vulkan presenter uses FIFO and tags each present through
+  `VK_GOOGLE_display_timing` (`ffmpeg-renderers/vulkantiming.*`, a loader
+  wrapper, because libplacebo presents inside `pl_swapchain_submit_frame()`).
+  Gamescope reports its predicted scanout refresh as the present time.
+- `pacer/vrr/refreshslots.h` learns the refresh grid from those display times
+  (eight samples; the period within 1 % of the nominal rate) and the
+  compositor's cutoff from which submissions made or missed their refresh.
+- Once the grid is known, each frame is prepared on arrival and submitted when
+  ready. With **Frame pacing** on, it is held only until its predecessor's
+  refresh has passed, so FIFO never queues two frames and every refresh shows
+  one new frame. A frame that lands a refresh late gives the frames after it a
+  refresh of standing lead; when the frames' own readiness shows that lead is
+  unneeded (the VRR timing preset's on-time target over its history, after two
+  quiet seconds), one frame is dropped for its successor to release it. A late
+  frame can likewise give way to a successor that makes the refresh. With Frame
+  pacing off, frames are submitted as soon as they are ready.
+- Until the grid is known (or without display timing), the source schedule and
+  the software spacing floor apply, as for a FIFO VRR session.
+
+Nonary's compositor-scheduled mode (`VK_EXT_present_timing` target times) and
+Wayland `wp_presentation` feedback are not ported: on Gamescope the display
+timing above covers the grid, and elsewhere the session keeps the source
+schedule. The overlay shows "Fixed-refresh pacing: active" with the grid state,
+period, cutoff lead, standing lead, slips and released refreshes.
+
 ## Diagnostics
 
 The performance overlay adds:
@@ -290,7 +331,13 @@ Unit tests (`ctest --test-dir build/tests`):
   presents on target with arrival jitter, and a stop during a blocked present
   that reports the stall, still joins and releases every frame once.
 - `vrr-timing` also covers the present-mode policy: Mailbox, else FIFO, and
-  Immediate only when tearing is explicitly allowed.
+  Immediate only when tearing is explicitly allowed, and fixed-refresh planning:
+  the grid learned from display times, a frame prepared at once and planned on
+  the first refresh it can make, and no planning in a VRR session.
+- `vrr-refresh-slots`: grid learning and restart after persistent
+  disagreement, cutoff lead from made and missed refreshes, one frame per
+  refresh with Frame pacing, and the standing lead after a late frame kept
+  until two quiet seconds of evidence, then released by one drop.
 - `app/tests/streamingpreferences_test.pro`: defaults, per-profile persistence,
   presets and custom values.
 
@@ -312,3 +359,8 @@ Hardware checks, which unit tests cannot replace:
    adaptive sync as not verified.
 5. Repeat against a standard Moonlight host (Sunshine) and with PyroWave,
    H.264, HEVC and AV1.
+6. With Fixed-refresh pacing on and VRR off, stream at the display refresh rate
+   in Gamescope (Steam Deck, Legion Go): the overlay should report the grid as
+   learned within a second, a period near the panel's, few slips and a
+   standing lead that returns to 0 ms after a hitch; compare judder and
+   latency with Frame pacing on and off.

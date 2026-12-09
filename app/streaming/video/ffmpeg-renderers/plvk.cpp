@@ -4,6 +4,9 @@
 #include "plvkcolorrange.h"
 #include "streaming/streamutils.h"
 #include "utils.h"
+#ifdef HAVE_VULKAN_TIMING
+#include "vulkantiming.h"
+#endif
 
 // Implementation in plvk_c.c
 #define PL_LIBAV_IMPLEMENTATION 0
@@ -57,6 +60,13 @@ public:
     DrmMasterLocker(DrmMasterLocker&&) noexcept = delete;
     DrmMasterLocker& operator=(DrmMasterLocker&&) noexcept = delete;
 };
+
+// Fixed-refresh pacing places frames on the refresh grid it learns from the
+// display times of earlier presents.
+static bool wantsDisplayTiming(PDECODER_PARAMETERS params)
+{
+    return params->vrr.fixedRefresh && !params->vrr.enabled && params->enableVsync && !params->testOnly;
+}
 
 // The Gamescope WSI layer is active inside Gamescope unless the user
 // explicitly turned it off, so only an explicit 0 rules it out here.
@@ -172,6 +182,9 @@ PlVkRenderer::~PlVkRenderer()
 {
     // The render context must have been cleaned up by now
     SDL_assert(!m_HasPendingSwapchainFrame);
+#ifdef HAVE_VULKAN_TIMING
+    m_DisplayTiming.reset();
+#endif
 
     if (m_Vulkan != nullptr) {
 #ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
@@ -463,6 +476,22 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     }
 #endif
 
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
+    // FFmpeg allocated the optional extension list.
+    void* avOptExtensions = (void*)vkParams.opt_extensions;
+#endif
+#ifdef HAVE_VULKAN_TIMING
+    std::vector<const char*> optExtensions;
+    if (wantsDisplayTiming(decoderParams)) {
+        if (vkParams.opt_extensions) {
+            optExtensions.assign(vkParams.opt_extensions, vkParams.opt_extensions + vkParams.num_opt_extensions);
+        }
+        optExtensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+        vkParams.opt_extensions = optExtensions.data();
+        vkParams.num_opt_extensions = int(optExtensions.size());
+    }
+#endif
+
     {
         // Don't let Qt take DRM master from us during pl_vulkan_create()
         DrmMasterLocker locker;
@@ -471,7 +500,7 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     }
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
-    av_free((void*)vkParams.opt_extensions);
+    av_free(avOptExtensions);
 #endif
 
     if (m_Vulkan == nullptr) {
@@ -540,6 +569,13 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
         vkInstParams.debug = vkInstParams.debug_extra || !!qEnvironmentVariableIntValue("PLVK_DEBUG");
     }
     vkInstParams.get_proc_addr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+#ifdef HAVE_VULKAN_TIMING
+    if (wantsDisplayTiming(params)) {
+        // Present through a loader wrapper that can tag presents for display
+        // timing; every other call passes straight through.
+        vkInstParams.get_proc_addr = VulkanTiming::bridge(vkInstParams.get_proc_addr);
+    }
+#endif
     vkInstParams.extensions = instanceExtensions.data();
     vkInstParams.num_extensions = (int)instanceExtensions.size();
     m_PlVkInstance = pl_vk_inst_create(m_Log, &vkInstParams);
@@ -608,6 +644,42 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     else if (params->vrr.enabled && params->enableVsync && !params->testOnly) {
         chooseVrrPresentMode();
         m_VrrEnabled = true;
+    }
+    else if (wantsDisplayTiming(params)) {
+        // Fixed-refresh pacing: FIFO, with the pacing worker holding each
+        // frame until its predecessor's refresh so presents never queue.
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        m_VrrPresentMode = Vrr::PresentMode::Fifo;
+        m_VrrProtection = Vrr::PresentProtection::SoftwareFloor;
+        m_VrrFallback = Vrr::FallbackReason::NoFallback;
+        m_VrrEnabled = true;
+#ifdef HAVE_VULKAN_TIMING
+        bool displayTimingEnabled = false;
+        for (int i = 0; i < m_Vulkan->num_extensions; i++) {
+            if (!strcmp(m_Vulkan->extensions[i], VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) {
+                displayTimingEnabled = true;
+            }
+        }
+        if (displayTimingEnabled) {
+            m_DisplayTiming = std::make_unique<VulkanTiming>();
+            if (!m_DisplayTiming->initialize(m_Vulkan->device)) {
+                m_DisplayTiming.reset();
+            }
+        }
+        if (m_DisplayTiming) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Fixed-refresh pacing: using FIFO with VK_GOOGLE_display_timing feedback");
+        }
+        else {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Fixed-refresh pacing: VK_GOOGLE_display_timing is unavailable; "
+                        "frames keep the source schedule without a learned refresh grid");
+        }
+#else
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Fixed-refresh pacing: display timing is not built on this platform; "
+                    "frames keep the source schedule without a learned refresh grid");
+#endif
     }
     else if (params->enableVsync) {
         // FIFO mode improves frame pacing compared with Mailbox, especially for
@@ -1511,6 +1583,7 @@ bool PlVkRenderer::vrrPrepareMappedFrame(pl_frame& mappedFrame, bool& retainsSou
 
 bool PlVkRenderer::vrrPresentPrepared()
 {
+    m_VrrPresentId = 0;
     if (!m_VrrPrepared && !m_VrrDirect) {
         return false;
     }
@@ -1576,7 +1649,16 @@ bool PlVkRenderer::vrrPresentPrepared()
         pl_render_image(m_Renderer, nullptr, &targetFrame, &pl_render_fast_params);
     }
 
+#ifdef HAVE_VULKAN_TIMING
+    if (m_DisplayTiming) {
+        // pl_swapchain_submit_frame() presents; tag that present.
+        m_DisplayTiming->begin(++m_VrrPresentSerial);
+    }
+#endif
     const bool submitted = pl_swapchain_submit_frame(m_Swapchain);
+#ifdef HAVE_VULKAN_TIMING
+    m_VrrPresentId = m_DisplayTiming ? m_DisplayTiming->finish(submitted) : 0;
+#endif
     if (m_VrrDirect) {
         // The retained source is read by this present: let the GPU finish
         // before the caller releases it. Only the first frame after a
@@ -1633,7 +1715,10 @@ Vrr::PresentResult PlVkRenderer::vrrPresent(bool)
         unmapAvFrameFromPlacebo(m_VrrDirectAvFrame, &m_VrrDirectFrame);
         m_VrrDirectAvFrame = nullptr;
     }
-    return {presented};
+    Vrr::PresentResult result;
+    result.presented = presented;
+    result.presentId = presented ? m_VrrPresentId : 0;
+    return result;
 }
 
 void PlVkRenderer::vrrCancel()
@@ -1654,6 +1739,16 @@ void PlVkRenderer::vrrRelease(void* payload)
 void PlVkRenderer::vrrThreadStopping()
 {
     vrrCancel();
+}
+
+bool PlVkRenderer::vrrPollDisplayed(Vrr::DisplayedPresent& displayed)
+{
+#ifdef HAVE_VULKAN_TIMING
+    return m_DisplayTiming && m_DisplayTiming->poll(displayed);
+#else
+    (void)displayed;
+    return false;
+#endif
 }
 
 bool PlVkRenderer::testRenderFrame(AVFrame *frame)

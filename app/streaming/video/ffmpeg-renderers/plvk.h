@@ -11,9 +11,13 @@
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
 
-#ifdef Q_OS_DARWIN
 #include <memory>
 
+#ifdef HAVE_VULKAN_TIMING
+class VulkanTiming;
+#endif
+
+#ifdef Q_OS_DARWIN
 class MetalVulkanTextureFactory {
 public:
     MetalVulkanTextureFactory(pl_vulkan vulkan);
@@ -79,12 +83,18 @@ public:
     void vrrCancel() override;
     void vrrRelease(void* payload) override;
     void vrrThreadStopping() override;
+    // Fixed refresh: display times of earlier presents, when the presentation
+    // engine reports them (VK_GOOGLE_display_timing).
+    bool vrrPollDisplayed(Vrr::DisplayedPresent& displayed) override;
     // Shared with the PyroWave decoder: prepare a mapped frame. Returns false
     // on failure. When `retainsSource` is set on return, the frame could not
     // be pre-rendered (no swapchain colorimetry yet) and is rendered directly
     // at present time, so its source must stay valid until then.
     bool vrrPrepareMappedFrame(pl_frame& mappedFrame, bool& retainsSource);
     bool vrrPresentPrepared();
+    // Identity of the last present vrrPresentPrepared() made, for display
+    // feedback; 0 when it reports none.
+    uint64_t vrrLastPresentId() const { return m_VrrPresentId; }
     void vrrDiscardPrepared();
     // How the last vrrPrepareMappedFrame() spent its time: recording and
     // submitting the render, then waiting for the GPU to complete it.
@@ -190,6 +200,12 @@ private:
     pl_frame m_VrrDirectFrame = {};
     AVFrame* m_VrrDirectAvFrame = nullptr;
     VrrPrepareTiming m_VrrPrepareTiming;
+    // Fixed-refresh pacing: present identities and their display times.
+    uint64_t m_VrrPresentSerial = 0;
+    uint64_t m_VrrPresentId = 0;
+#ifdef HAVE_VULKAN_TIMING
+    std::unique_ptr<VulkanTiming> m_DisplayTiming;
+#endif
 
     // Overlay state
     SDL_SpinLock m_OverlayLock = 0;

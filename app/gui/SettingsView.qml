@@ -1115,6 +1115,27 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: fixedRefreshCheck
+                    width: parent.width
+                    hoverEnabled: true
+                    // Uses the Vulkan renderer's pacing worker, available on Linux
+                    visible: Qt.platform.os === "linux"
+                    text: qsTr("Fixed-refresh pacing")
+                    font.pointSize: 12
+                    enabled: StreamingPreferences.enableVsync
+                    checked: StreamingPreferences.enableVsync && StreamingPreferences.fixedRefreshPacing
+                    onCheckedChanged: {
+                        if (!StreamingPreferences.applyingProfile && StreamingPreferences.enableVsync) {
+                            StreamingPreferences.fixedRefreshPacing = checked
+                        }
+                    }
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("When VRR is not in use, place each frame on a display refresh learned from the display's presentation feedback (for example Gamescope on a Steam Deck), presenting it as soon as it is ready instead of at a fixed delay. With Frame pacing on, one frame is kept per refresh. Uses the Vulkan renderer.")
+                }
+
+                CheckBox {
                     id: vrrCheck
                     width: parent.width
                     hoverEnabled: true

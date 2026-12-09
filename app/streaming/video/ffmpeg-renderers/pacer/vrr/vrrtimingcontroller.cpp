@@ -78,6 +78,15 @@ TimingController::TimingController(const SessionConfig& config) :
     m_Clock(config.streamRateHz, periodForRate(config.displayRefreshHz, 16667))
 {
     m_Clock.setGuardUs(m_GuardUs);
+    if (config.fixedRefresh) {
+        RefreshSlots::Config slots;
+        slots.periodUs = m_DisplayPeriodUs;
+        slots.targetPerMillion = uint64_t(config.timing.targetHundredths) * 100;
+        slots.windowUs = (std::max)(uint64_t(config.timing.historySeconds) * kMicrosecondsPerSecond,
+                                    kMicrosecondsPerSecond);
+        slots.framePacing = config.fixedRefreshFramePacing;
+        m_Slots.configure(slots);
+    }
     reset();
 }
 
@@ -104,6 +113,10 @@ void TimingController::reset()
     m_EpochCandidateMilliHz = 0;
     m_EpochCandidateSinceUs = 0;
     m_EpochDemands.clear();
+    m_Slots.resetGrid();
+    m_Presents = {};
+    m_PresentNext = 0;
+    m_LastDisplayedId = 0;
     m_Pending = Pending{};
     m_Stats = Stats{};
 }
@@ -116,6 +129,8 @@ void TimingController::rebase()
     m_Smoother.resetCadence();
     m_CatchUpActive = false;
     m_FutureProjections = 0;
+    // The display grid stays; the refresh sequence restarts.
+    m_Slots.breakSequence();
     ++m_Stats.rebases;
 }
 
@@ -413,15 +428,53 @@ Decision TimingController::schedule(const FrameTiming& frame, uint64_t nowUs)
         cadence.intervalUs <= std::max<uint64_t>(25000, periodUs * 3 / 2) &&
         cadence.intervalUs >= periodUs / 2;
     m_Pending.latched = m_Latched;
+    if (m_Config.fixedRefresh) {
+        planRefresh(decision, nowUs);
+    }
     if (decision.floorPushUs) {
         ++m_Stats.floorDelayed;
     }
     return decision;
 }
 
+void TimingController::planRefresh(Decision& decision, uint64_t nowUs)
+{
+    // Preparation starts now; the frame is expected to be ready after its
+    // typical preparation time.
+    const RefreshSlots::Plan plan = m_Slots.plan(nowUs + typicalPreparationUs(), decision.sourceTimeUs, nowUs);
+    if (!plan.valid) {
+        // No grid yet: the source schedule and the software floor apply.
+        return;
+    }
+    // Submit as soon as the frame is ready, held only until its
+    // predecessor's refresh with frame pacing. Its deadline is the cutoff of
+    // the refresh it is planned on.
+    decision.refreshPlanned = true;
+    decision.refreshUs = plan.refreshUs;
+    decision.targetUs = (std::max)(plan.holdUntilUs, nowUs);
+    decision.renderStartUs = (std::min)(decision.renderStartUs, nowUs);
+    decision.intendedTargetUs = plan.cutoffUs;
+    decision.playoutDelayUs = plan.standingUs;
+    decision.floorPushUs = 0;
+    decision.latched = true;
+    decision.catchUp = false;
+    decision.replacementWaitUs = plan.release != RefreshSlots::Release::Keep ?
+        (std::max<uint64_t>)(1, plan.replacementWaitUs) : 0;
+    m_CatchUpActive = false;
+    m_Pending.intendedTargetUs = plan.cutoffUs;
+    m_Pending.latched = true;
+    m_Pending.refreshPlanned = true;
+    m_Stats.refreshStandingUs = plan.standingUs;
+}
+
 uint64_t TimingController::earliestSubmissionUs() const
 {
     if (!m_HaveLastSubmission) {
+        return 0;
+    }
+    if (m_Pending.refreshPlanned) {
+        // The refresh plan already holds the frame until its predecessor's
+        // refresh; the compositor latches it to a refresh.
         return 0;
     }
     if (m_Latched && m_Config.protection == PresentProtection::Native) {
@@ -453,6 +506,14 @@ void TimingController::noteSubmission(const Submission& submission)
 {
     if (!m_Pending.valid) {
         return;
+    }
+    if (m_Config.fixedRefresh) {
+        // A frame dropped for its successor reports the drop time as submitUs.
+        m_Slots.observeSubmission(submission.presented, submission.submitUs, submission.readyUs,
+                                  submission.submitUs);
+        if (submission.presented && submission.presentId) {
+            m_Presents[m_PresentNext++ % m_Presents.size()] = {submission.presentId, submission.submitUs, 0};
+        }
     }
     const bool presented = submission.presented && !submission.cancelled;
 
@@ -499,6 +560,36 @@ void TimingController::noteSubmission(const Submission& submission)
     m_Pending = Pending{};
 }
 
+void TimingController::notePresentation(const DisplayedPresent& displayed)
+{
+    // A conversion this uncertain could put the time on the wrong refresh.
+    if (!m_Config.fixedRefresh || !displayed.displayUs || displayed.uncertaintyUs > 500) {
+        return;
+    }
+    ++m_Stats.displayFeedback;
+    // Every report is a refresh instant on the display's grid.
+    m_Slots.observeRefresh(displayed.displayUs);
+    if (!displayed.presentId || (m_LastDisplayedId && displayed.presentId <= m_LastDisplayedId)) {
+        return;
+    }
+    // Whether the refresh before this one showed the predecessor separates
+    // a missed cutoff from a queued frame; unknown is neither.
+    uint64_t predecessorDisplayUs = 0;
+    for (const Present& present : m_Presents) {
+        if (present.id && present.id + 1 == displayed.presentId) {
+            predecessorDisplayUs = present.displayUs;
+        }
+    }
+    for (Present& present : m_Presents) {
+        if (present.id == displayed.presentId && present.submitUs) {
+            present.displayUs = displayed.displayUs;
+            m_Slots.observePresented(present.submitUs, displayed.displayUs, predecessorDisplayUs);
+            break;
+        }
+    }
+    m_LastDisplayedId = displayed.presentId;
+}
+
 uint64_t TimingController::staleHorizonUs(uint64_t successorIntervalUs) const
 {
     const uint64_t periodUs = (std::max)(m_Clock.sourcePeriodUs(), successorIntervalUs);
@@ -521,6 +612,14 @@ TimingController::Stats TimingController::stats() const
     stats.failedIntervals = buffer.failedIntervals;
     stats.bufferAction = buffer.action;
     stats.calibrated = buffer.calibrated;
+    if (m_Config.fixedRefresh) {
+        const RefreshSlots::Stats slots = m_Slots.stats();
+        stats.refreshGridValid = slots.gridValid;
+        stats.refreshPeriodUs = slots.periodUs;
+        stats.refreshCutoffLeadUs = slots.cutoffLeadUs;
+        stats.refreshSlips = slots.slips;
+        stats.refreshReleases = slots.releases;
+    }
     return stats;
 }
 

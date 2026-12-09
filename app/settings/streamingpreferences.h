@@ -223,6 +223,7 @@ public:
     Q_PROPERTY(int vrrToleranceUs READ vrrToleranceUs WRITE setVrrToleranceUs NOTIFY vrrTimingChanged)
     Q_PROPERTY(bool vrrTimingCustomized READ vrrTimingCustomized NOTIFY vrrTimingChanged)
     Q_PROPERTY(bool smoothVrrFrameTiming MEMBER smoothVrrFrameTiming NOTIFY smoothVrrFrameTimingChanged)
+    Q_PROPERTY(bool fixedRefreshPacing MEMBER fixedRefreshPacing NOTIFY fixedRefreshPacingChanged)
 
     Q_INVOKABLE bool retranslate();
 
@@ -302,6 +303,9 @@ public:
     int vrrLatencyMode;
     // "Reduce judder": regularize uneven host frame timing.
     bool smoothVrrFrameTiming;
+    // Pace V-Sync frames onto the display refresh grid learned from display
+    // feedback when VRR is not in use (Linux Vulkan renderer).
+    bool fixedRefreshPacing;
 
 signals:
     void displayModeChanged();
@@ -349,6 +353,7 @@ signals:
     void vrrLatencyModeChanged();
     void vrrTimingChanged();
     void smoothVrrFrameTimingChanged();
+    void fixedRefreshPacingChanged();
     void profilesChanged();
     void activeProfileChanged();
     void profileLoaded();

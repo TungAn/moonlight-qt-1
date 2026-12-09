@@ -246,6 +246,14 @@ bool PacingWorker::waitUntil(uint64_t deadlineUs)
     }
 }
 
+bool PacingWorker::waitForSuccessor(uint64_t timeoutUs)
+{
+    std::unique_lock<std::mutex> lock(m_Lock);
+    m_Wake.wait_for(lock, std::chrono::microseconds(timeoutUs),
+                    [this] { return m_Stopping || m_Count != 0; });
+    return !m_Stopping && m_Count != 0;
+}
+
 void PacingWorker::recordInterval(uint64_t submitUs, uint64_t intendedUs)
 {
     if (m_LastSubmitUs && submitUs > m_LastSubmitUs && intendedUs > m_LastIntendedUs) {
@@ -269,6 +277,23 @@ void PacingWorker::run()
     Entry entry;
     while (popNext(entry)) {
         Decision decision = m_Controller.schedule(entry.timing, m_Clock());
+
+        // Fixed refresh: a frame holding a refresh of lead nobody needs, or
+        // one too late for its refresh, gives way to a successor that
+        // arrives in time. Without one it is presented as planned.
+        if (decision.replacementWaitUs && waitForSuccessor(decision.replacementWaitUs)) {
+            release(entry);
+            Submission dropped;
+            dropped.cancelled = true;
+            dropped.submitUs = m_Clock();
+            m_Controller.noteSubmission(dropped);
+            const TimingController::Stats timing = m_Controller.stats();
+            std::lock_guard<std::mutex> guard(m_Lock);
+            m_Stats.timing = timing;
+            ++m_Stats.refreshDrops;
+            m_LastSubmitUs = 0;
+            continue;
+        }
 
         if (!waitUntil(decision.renderStartUs)) {
             release(entry);
@@ -321,7 +346,14 @@ void PacingWorker::run()
         submission.submitUs = submitUs;
         submission.preparationUs = std::max<uint64_t>(1, preparationEnd - preparationStart);
         submission.readyUs = preparationEnd;
+        submission.presentId = presented.presentId;
         m_Controller.noteSubmission(submission);
+        if (m_Config.fixedRefresh) {
+            DisplayedPresent displayed;
+            while (m_Presenter->vrrPollDisplayed(displayed)) {
+                m_Controller.notePresentation(displayed);
+            }
+        }
 
         const TimingController::Stats timing = m_Controller.stats();
         std::lock_guard<std::mutex> guard(m_Lock);

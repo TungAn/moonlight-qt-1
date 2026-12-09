@@ -392,6 +392,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("game-optimization", "game optimizations");
     parser.addToggleOption("audio-on-host", "audio on host PC");
     parser.addToggleOption("frame-pacing", "frame pacing");
+    parser.addToggleOption("fixed-refresh-pacing", "fixed-refresh pacing on the display refresh grid (requires V-Sync)");
     parser.addToggleOption("vrr", "variable refresh rate presentation (requires V-Sync)");
     parser.addChoiceOption("vrr-timing", "VRR timing", m_VrrTimingMap.keys());
     parser.addToggleOption("vrr-reduce-judder", "VRR judder reduction");
@@ -518,6 +519,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Resolve --frame-pacing and --no-frame-pacing options
     preferences->framePacing = parser.getToggleOptionValue("frame-pacing", preferences->framePacing);
+
+    // Resolve --fixed-refresh-pacing and --no-fixed-refresh-pacing options
+    preferences->fixedRefreshPacing = parser.getToggleOptionValue("fixed-refresh-pacing", preferences->fixedRefreshPacing);
 
     // Resolve --vrr, --vrr-timing and --vrr-reduce-judder options
     preferences->enableVrr = parser.getToggleOptionValue("vrr", preferences->enableVrr);

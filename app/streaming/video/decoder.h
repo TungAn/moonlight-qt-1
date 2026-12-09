@@ -48,6 +48,13 @@ typedef struct _VRR_PARAMETERS {
     int latencyMode;
     VrrTimingOptions timing;
     bool reduceJudder;
+    // Fixed-refresh pacing instead of VRR (only when `enabled` is false):
+    // V-Sync on a display that is not varying its refresh, with the VRR
+    // pacing worker placing frames on the refresh grid learned from display
+    // feedback. displayRefreshHz, latencyMode and timing apply to it too.
+    bool fixedRefresh;
+    // Keep one frame per refresh (the session's Frame pacing setting).
+    bool fixedRefreshFramePacing;
 } VRR_PARAMETERS;
 
 typedef struct _DECODER_PARAMETERS {

@@ -123,6 +123,15 @@ struct SessionConfig {
     // retiming allowance.
     bool reduceJudder = true;
     PresentProtection protection = PresentProtection::SoftwareFloor;
+    // Fixed-refresh pacing: V-Sync on a display that is not varying its
+    // refresh. Frames are planned on the refresh grid learned from the
+    // presenter's display feedback (RefreshSlots) instead of on sub-refresh
+    // targets the compositor would round anyway.
+    bool fixedRefresh = false;
+    // With fixed refresh, keep one frame per refresh: a frame waits until its
+    // predecessor's refresh has passed. Otherwise each frame is submitted as
+    // soon as it is ready.
+    bool fixedRefreshFramePacing = true;
 };
 
 // Identity and timing of one source frame as it reaches the pacing worker.
@@ -166,6 +175,12 @@ struct Decision {
     bool phaseDiscontinuity = false;
     bool sourceRateChanged = false;
     bool catchUp = false;
+    // Fixed refresh: the frame is planned on refreshUs. A nonzero
+    // replacementWaitUs drops it when a successor arrives within that time,
+    // releasing a refresh of lead nobody needs or a refresh it cannot make.
+    bool refreshPlanned = false;
+    uint64_t refreshUs = 0;
+    uint64_t replacementWaitUs = 0;
 };
 
 // The outcome of preparing and presenting a scheduled frame.
@@ -178,6 +193,18 @@ struct Submission {
     uint64_t preparationUs = 0;
     // When the prepared image was ready to present.
     uint64_t readyUs = 0;
+    // The presenter's identity for this present, matched by DisplayedPresent;
+    // 0 when it reports no display feedback.
+    uint64_t presentId = 0;
+};
+
+// When a present reached the display, as the presenter reports it some time
+// after the present: a scanout time or the compositor's estimate of it.
+struct DisplayedPresent {
+    uint64_t presentId = 0;
+    uint64_t displayUs = 0;
+    // Uncertainty of displayUs from converting it to the client clock.
+    uint64_t uncertaintyUs = 0;
 };
 
 }

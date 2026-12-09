@@ -77,6 +77,7 @@
 #define SER_VRRHISTORYSECONDS "vrrhistoryseconds"
 #define SER_VRRTOLERANCEUS "vrrtoleranceus"
 #define SER_SMOOTHVRRFRAMETIMING "smoothvrrframetiming"
+#define SER_FIXEDREFRESHPACING "fixedrefreshpacing"
 
 #define SER_PROFILE_VERSION "profiles/version"
 #define SER_ACTIVE_PROFILE "activeProfileId"
@@ -180,6 +181,7 @@ void StreamingPreferences::loadLegacySettings(QSettings& settings)
         settings.value(SER_VRRTOLERANCEUS, 0).toInt(),
     }.resolved(vrrLatencyMode);
     smoothVrrFrameTiming = settings.value(SER_SMOOTHVRRFRAMETIMING, true).toBool();
+    fixedRefreshPacing = settings.value(SER_FIXEDREFRESHPACING, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
@@ -421,6 +423,7 @@ QVariantMap StreamingPreferences::profileSettings() const
         {SER_VRRHISTORYSECONDS, m_VrrTimingOptions.historySeconds},
         {SER_VRRTOLERANCEUS, m_VrrTimingOptions.toleranceUs},
         {SER_SMOOTHVRRFRAMETIMING, smoothVrrFrameTiming},
+        {SER_FIXEDREFRESHPACING, fixedRefreshPacing},
     };
 }
 
@@ -456,6 +459,7 @@ QVariantMap StreamingPreferences::defaultProfileSettings() const
         {SER_VRRHISTORYSECONDS, VrrTimingOptions::preset(VLM_BALANCED).historySeconds},
         {SER_VRRTOLERANCEUS, VrrTimingOptions::preset(VLM_BALANCED).toleranceUs},
         {SER_SMOOTHVRRFRAMETIMING, true},
+        {SER_FIXEDREFRESHPACING, false},
     };
     defaults.insert(SER_BITRATE, getDefaultBitrate(1920, 1080, 60, false, VCC_AUTO, false));
     return defaults;
@@ -538,6 +542,7 @@ void StreamingPreferences::applyProfileSettings(const QVariantMap& values)
         boundedInt(SER_VRRTOLERANCEUS, 0, 100000, 0),
     }.resolved(vrrLatencyMode);
     smoothVrrFrameTiming = value(SER_SMOOTHVRRFRAMETIMING).toBool();
+    fixedRefreshPacing = value(SER_FIXEDREFRESHPACING).toBool();
 
     const int defaultBitrate = getDefaultBitrate(width, height, fps, enableYUV444,
                                                   videoCodecConfig, enableHdr);
@@ -728,6 +733,7 @@ void StreamingPreferences::emitProfileSettingChanges(const QVariantMap& oldValue
     if (changed(SER_VRRBUFFERPERMILLE) || changed(SER_VRRTARGETHUNDREDTHS) ||
         changed(SER_VRRHISTORYSECONDS) || changed(SER_VRRTOLERANCEUS)) emit vrrTimingChanged();
     if (changed(SER_SMOOTHVRRFRAMETIMING)) emit smoothVrrFrameTimingChanged();
+    if (changed(SER_FIXEDREFRESHPACING)) emit fixedRefreshPacingChanged();
 
     m_ApplyingProfile = false;
     emit applyingProfileChanged();
@@ -1062,7 +1068,7 @@ QString integrationCategory(const QString& name)
                      "captureSysKeysMode"}.contains(name)) return "Controller & Input";
     if (name.startsWith("vrr") || name == "smoothVrrFrameTiming") return "VRR Advanced";
     if (QSet<QString>{"width", "height", "fps", "bitrateKbps", "autoAdjustBitrate", "enableVsync",
-                     "framePacing", "videoCodecConfig", "enableHdr", "enableYUV444", "windowMode",
+                     "framePacing", "fixedRefreshPacing", "videoCodecConfig", "enableHdr", "enableYUV444", "windowMode",
                      "enableVrr"}.contains(name)) return "Video & Display";
     if (QSet<QString>{"enableMdns", "connectionWarnings", "configurationWarnings", "detectNetworkBlocking"}.contains(name))
         return "Connection & Diagnostics";
@@ -1123,6 +1129,11 @@ QJsonObject StreamingPreferences::integrationSnapshot() const
             QJsonObject{{"value", 1}, {"label", "Balanced"}, {"supported", true}},
             QJsonObject{{"value", 2}, {"label", "Lowest latency"}, {"supported", true}}};
         if (name.startsWith("vrr") || name == "smoothVrrFrameTiming" || name == "benqGr10VrrRestart") descriptor["requires"] = "enableVrr";
+        if (name == "fixedRefreshPacing") descriptor["requires"] = "enableVsync";
+#if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN)
+        // Fixed-refresh pacing uses the Vulkan renderer's VRR worker on Linux.
+        if (name == "fixedRefreshPacing") descriptor["supported"] = false;
+#endif
         if (name == "micEchoCancel") descriptor["requires"] = "enableMicrophone";
         if (name == "bitrateKbps") descriptor["disabledWhen"] = "autoAdjustBitrate";
         registry.append(descriptor);

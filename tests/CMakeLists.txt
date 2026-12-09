@@ -104,6 +104,12 @@ target_link_libraries(vrr-worker PRIVATE Threads::Threads)
 target_compile_options(vrr-worker PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG -Wall -Wextra>)
 add_test(NAME vrr-worker COMMAND vrr-worker)
 
+add_executable(vrr-refresh-slots vrr_refresh_slots.cpp)
+target_compile_features(vrr-refresh-slots PRIVATE cxx_std_17)
+target_include_directories(vrr-refresh-slots PRIVATE ../app)
+target_compile_options(vrr-refresh-slots PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG -Wall -Wextra>)
+add_test(NAME vrr-refresh-slots COMMAND vrr-refresh-slots)
+
 add_executable(controller-input controller_input.cpp)
 target_compile_features(controller-input PRIVATE cxx_std_11)
 target_include_directories(controller-input PRIVATE ../app)

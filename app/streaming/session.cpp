@@ -592,7 +592,7 @@ bool Session::populateDecoderProperties(SDL_Window* window)
     // A VRR session renders with the Vulkan renderer; probe that renderer so
     // the color range requested from the host matches playback.
     VRR_PARAMETERS probeVrr = {};
-    probeVrr.preferRenderer = m_Vrr.enabled;
+    probeVrr.preferRenderer = m_Vrr.enabled || m_Vrr.fixedRefresh;
     if (!chooseDecoder(m_Preferences->videoDecoderSelection,
                        m_Preferences->rendererSelection,
                        window,
@@ -1636,6 +1636,23 @@ VRR_PARAMETERS Session::qualifyVrr(int displayIndex, int& fallbackReason) const
 #endif
     }
     fallbackReason = int(reason);
+    if (!vrr.enabled && m_Preferences->fixedRefreshPacing && m_Preferences->enableVsync && refreshHz > 0 &&
+        m_StreamConfig.fps <= refreshHz) {
+#if defined(HAVE_LIBPLACEBO_VULKAN) && !defined(Q_OS_WIN32) && !defined(Q_OS_DARWIN)
+        // The display is not varying its refresh: pace frames onto the
+        // refresh grid with the VRR worker. The host is not told about VRR.
+        vrr.fixedRefresh = true;
+        vrr.fixedRefreshFramePacing = m_Preferences->framePacing;
+        vrr.preferRenderer = true;
+        vrr.displayRefreshHz = refreshHz;
+        vrr.latencyMode = m_Preferences->vrrLatencyMode;
+        vrr.timing = m_Preferences->vrrTimingOptions().resolved(m_Preferences->vrrLatencyMode);
+        vrr.reduceJudder = m_Preferences->smoothVrrFrameTiming;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Fixed-refresh pacing: qualified (%d FPS stream on a %d Hz display, frame pacing %s)",
+                    m_StreamConfig.fps, refreshHz, vrr.fixedRefreshFramePacing ? "on" : "off");
+#endif
+    }
     if (m_Preferences->enableVrr) {
         if (vrr.enabled) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,

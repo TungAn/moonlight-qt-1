@@ -21,6 +21,8 @@ struct PrepareResult {
 
 struct PresentResult {
     bool presented = false;
+    // Identity of this present for vrrPollDisplayed(); 0 if not reported.
+    uint64_t presentId = 0;
 };
 
 // Renderer side of VRR presentation. Payloads are opaque to the worker (a
@@ -38,6 +40,9 @@ public:
     virtual void vrrCancel() = 0;
     // Return a payload the worker no longer needs. Any thread.
     virtual void vrrRelease(void* payload) = 0;
+    // Fixed refresh: a display time reported since the last call, for an
+    // earlier present. Polled after each present; false when none is pending.
+    virtual bool vrrPollDisplayed(DisplayedPresent& /*displayed*/) { return false; }
     // Worker thread entry and exit, e.g. for per-thread renderer cleanup.
     virtual void vrrThreadStarted() {}
     virtual void vrrThreadStopping() {}
@@ -64,6 +69,8 @@ public:
         uint64_t failedPreparations = 0;
         uint64_t queueDrops = 0;
         uint64_t staleDrops = 0;
+        // Fixed refresh: frames dropped so a successor takes their refresh.
+        uint64_t refreshDrops = 0;
         uint32_t queueDepth = 0;
         uint32_t maxQueueDepth = 0;
         // Sums for averages over `presented`.
@@ -111,6 +118,7 @@ private:
     void run();
     bool popNext(Entry& entry);
     bool waitUntil(uint64_t deadlineUs);
+    bool waitForSuccessor(uint64_t timeoutUs);
     void release(Entry& entry);
     void recordInterval(uint64_t submitUs, uint64_t intendedUs);
 

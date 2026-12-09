@@ -83,6 +83,7 @@ private:
     };
     Vrr::PrepareResult vrrPrepare(void* payload, bool latched) override;
     Vrr::PresentResult vrrPresent(bool latched) override;
+    bool vrrPollDisplayed(Vrr::DisplayedPresent& displayed) override;
     void vrrCancel() override;
     void vrrRelease(void* payload) override;
     void vrrThreadStopping() override;

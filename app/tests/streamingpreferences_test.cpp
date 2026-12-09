@@ -250,6 +250,7 @@ private slots:
         QCOMPARE(m_Preferences->vrrLatencyMode, int(StreamingPreferences::VLM_BALANCED));
         QVERIFY(m_Preferences->smoothVrrFrameTiming);
         QVERIFY(!m_Preferences->vrrTimingCustomized());
+        QVERIFY(!m_Preferences->fixedRefreshPacing);
         QCOMPARE(m_Preferences->vrrBufferPerMille(), 1000);
 
         // Enabling VRR never rewrites the saved frame rate.
@@ -264,6 +265,7 @@ private slots:
         QCOMPARE(m_Preferences->vrrBufferPerMille(), 250);
         QVERIFY(m_Preferences->vrrTimingCustomized());
         m_Preferences->smoothVrrFrameTiming = false;
+        m_Preferences->fixedRefreshPacing = true;
         QVERIFY(m_Preferences->createProfile(QStringLiteral("VRR")));
         const QString vrrId = m_Preferences->activeProfileId();
         m_Preferences->save();
@@ -279,6 +281,7 @@ private slots:
         QCOMPARE(m_Preferences->vrrToleranceUs(), 1000);
         QCOMPARE(m_Preferences->vrrBufferPerMille(), 250);
         QVERIFY(!m_Preferences->smoothVrrFrameTiming);
+        QVERIFY(m_Preferences->fixedRefreshPacing);
 
         // Selecting a mode restores its preset values.
         m_Preferences->applyVrrPreset(StreamingPreferences::VLM_SMOOTHEST);

@@ -319,7 +319,10 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps, bool enablePacing,
     m_RendererAttributes = m_VsyncRenderer->getRendererAttributes();
 
     m_VrrRequested = vrr != nullptr && vrr->enabled;
-    if (m_VrrRequested) {
+    // Fixed-refresh pacing uses the same worker on a display that is not
+    // varying its refresh.
+    const bool fixedRefresh = vrr != nullptr && !vrr->enabled && vrr->fixedRefresh;
+    if (m_VrrRequested || fixedRefresh) {
         Vrr::PresentProtection protection = Vrr::PresentProtection::SoftwareFloor;
         m_VrrFallback = Vrr::FallbackReason::UnsupportedRenderer;
         Vrr::IFramePresenter* presenter = m_VsyncRenderer->isRenderThreadSupported() ?
@@ -332,6 +335,8 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps, bool enablePacing,
             config.timing = vrr->timing;
             config.reduceJudder = vrr->reduceJudder;
             config.protection = protection;
+            config.fixedRefresh = fixedRefresh;
+            config.fixedRefreshFramePacing = vrr->fixedRefreshFramePacing;
             m_VrrWorker = std::make_unique<Vrr::PacingWorker>(config, presenter, vrrClock);
             m_VrrWorker->setStopStallReporter(Vrr::logStopStall);
             if (m_VrrWorker->start([] {
@@ -341,8 +346,8 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps, bool enablePacing,
                 })) {
                 m_VrrFallback = Vrr::FallbackReason::NoFallback;
                 SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                            "VRR presentation active: %d FPS stream on a %d Hz display (%s, %s protection)",
-                            maxVideoFps, vrr->displayRefreshHz, m_VsyncRenderer->getVrrPresentModeName(),
+                            "%s active: %d FPS stream on a %d Hz display (%s, %s protection)",
+                            fixedRefresh ? "Fixed-refresh pacing" : "VRR presentation", maxVideoFps, vrr->displayRefreshHz, m_VsyncRenderer->getVrrPresentModeName(),
                             protection == Vrr::PresentProtection::Native ? "native" : "software floor");
 
                 // The VRR worker replaces the render thread, so it needs the
@@ -360,10 +365,14 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps, bool enablePacing,
         if (!m_VsyncRenderer->restoreSynchronizedPresentation()) {
             return false;
         }
-        enablePacing = true;
+        if (m_VrrRequested) {
+            enablePacing = true;
+        }
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "VRR presentation unavailable (%s); using fixed frame pacing",
-                    Vrr::fallbackReasonName(m_VrrFallback));
+                    "%s unavailable (%s); using %s",
+                    fixedRefresh ? "Fixed-refresh pacing" : "VRR presentation",
+                    Vrr::fallbackReasonName(m_VrrFallback),
+                    enablePacing ? "classic frame pacing" : "V-Sync without frame pacing");
     }
 
     if (enablePacing) {

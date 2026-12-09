@@ -9,7 +9,7 @@ namespace Vrr {
 namespace {
 
 struct Window {
-    uint64_t presented, queueDrops, staleDrops, cancelled, intervals, jerks, lateTargets, latched, floorDelayed, catchUps;
+    uint64_t presented, queueDrops, staleDrops, refreshDrops, cancelled, intervals, jerks, lateTargets, latched, floorDelayed, catchUps;
     double meanTargetErrorUs, meanArrivalToPresentUs, meanPreparationUs, meanPresentCallUs;
 };
 
@@ -19,6 +19,7 @@ Window window(const PacingWorker::Stats& now, const PacingWorker::Stats& last)
     w.presented = now.presented - last.presented;
     w.queueDrops = now.queueDrops - last.queueDrops;
     w.staleDrops = now.staleDrops - last.staleDrops;
+    w.refreshDrops = now.refreshDrops - last.refreshDrops;
     w.cancelled = (now.cancelled - last.cancelled) + (now.failedPreparations - last.failedPreparations);
     w.intervals = now.intervals - last.intervals;
     w.jerks = now.intervalJerks - last.intervalJerks;
@@ -58,19 +59,34 @@ int formatOverlay(const PacingWorker::Stats& now, PacingWorker::Stats& last, con
     const Window w = window(now, last);
     last = now;
     const TimingController::Stats& t = now.timing;
-    return checked(snprintf(output, size_t(length),
-        // Pacing is active; whether the panel scans out adaptively is not
-        // observable from the client, so the overlay never claims it.
-        "VRR pacing: active (%s, %d Hz display, %d FPS stream, panel adaptive sync not verified)\n"
-        "VRR source: %.2f FPS | buffer %.2f/%.2f ms | queue %u/%d\n"
-        "VRR intervals: quality %.2f%% | jerk >2 ms %.1f%% | target error %.2f ms\n"
-        "VRR presents: late %.1f%% | latched %.0f%% | drops %llu (stale %llu) | arrival to present %.2f ms\n",
-        presentMode, config.displayRefreshHz, config.streamRateHz,
-        sourceFps(t), t.playoutDelayUs / 1000.0, t.maximumDelayUs / 1000.0, now.queueDepth, kQueuedFrames,
-        t.intervalQualityPercent, percent(w.jerks, w.intervals), w.meanTargetErrorUs / 1000.0,
-        percent(w.lateTargets, w.presented), percent(w.latched, w.presented),
-        (unsigned long long)(w.queueDrops + w.staleDrops), (unsigned long long)w.staleDrops,
-        w.meanArrivalToPresentUs / 1000.0), length);
+    int used;
+    if (config.fixedRefresh) {
+        used = checked(snprintf(output, size_t(length),
+            "Fixed-refresh pacing: active (%s, %d Hz display, %d FPS stream)\n"
+            "Refresh grid: %s | period %.3f ms | cutoff lead %.2f ms | standing lead %.2f ms | "
+            "slips %llu | released %llu\n",
+            presentMode, config.displayRefreshHz, config.streamRateHz,
+            t.refreshGridValid ? "learned" : t.displayFeedback ? "learning" : "no display feedback",
+            t.refreshPeriodUs / 1000.0, t.refreshCutoffLeadUs / 1000.0, t.refreshStandingUs / 1000.0,
+            (unsigned long long)t.refreshSlips, (unsigned long long)t.refreshReleases), length);
+    }
+    else {
+        used = checked(snprintf(output, size_t(length),
+            // Pacing is active; whether the panel scans out adaptively is not
+            // observable from the client, so the overlay never claims it.
+            "VRR pacing: active (%s, %d Hz display, %d FPS stream, panel adaptive sync not verified)\n",
+            presentMode, config.displayRefreshHz, config.streamRateHz), length);
+    }
+    const char* label = config.fixedRefresh ? "Pacing" : "VRR";
+    return used + checked(snprintf(output + used, size_t(length - used),
+        "%s source: %.2f FPS | buffer %.2f/%.2f ms | queue %u/%d\n"
+        "%s intervals: quality %.2f%% | jerk >2 ms %.1f%% | target error %.2f ms\n"
+        "%s presents: late %.1f%% | latched %.0f%% | drops %llu (stale %llu) | arrival to present %.2f ms\n",
+        label, sourceFps(t), t.playoutDelayUs / 1000.0, t.maximumDelayUs / 1000.0, now.queueDepth, kQueuedFrames,
+        label, t.intervalQualityPercent, percent(w.jerks, w.intervals), w.meanTargetErrorUs / 1000.0,
+        label, percent(w.lateTargets, w.presented), percent(w.latched, w.presented),
+        (unsigned long long)(w.queueDrops + w.staleDrops + w.refreshDrops), (unsigned long long)w.staleDrops,
+        w.meanArrivalToPresentUs / 1000.0), length - used);
 }
 
 int formatFallback(FallbackReason reason, char* output, int length)
@@ -97,7 +113,7 @@ int formatSummary(const char* title, const PacingWorker::Stats& now, PacingWorke
         "%s: presented %llu, source %.2f FPS, buffer %.2f ms (requested %.2f, max %.2f, %s), "
         "render lead %.2f ms, judder reserve %.2f ms, interval quality %.2f%%, jerk >2 ms %.2f%%, "
         "mean target error %.3f ms, late %.2f%%, latched %.1f%%, floor-delayed %llu, catch-up %llu, "
-        "queue drops %llu, stale drops %llu, cancelled %llu, max queue %u, "
+        "queue drops %llu, stale drops %llu, refresh drops %llu, cancelled %llu, max queue %u, "
         "arrival to present %.2f ms, preparation %.2f ms, present call %.2f ms, rebases %llu, rate changes %llu, "
         "phase resets %llu",
         title, (unsigned long long)w.presented, sourceFps(t),
@@ -107,7 +123,7 @@ int formatSummary(const char* title, const PacingWorker::Stats& now, PacingWorke
         percent(w.jerks, w.intervals), w.meanTargetErrorUs / 1000.0,
         percent(w.lateTargets, w.presented), percent(w.latched, w.presented),
         (unsigned long long)w.floorDelayed, (unsigned long long)w.catchUps, (unsigned long long)w.queueDrops,
-        (unsigned long long)w.staleDrops, (unsigned long long)w.cancelled, now.maxQueueDepth,
+        (unsigned long long)w.staleDrops, (unsigned long long)w.refreshDrops, (unsigned long long)w.cancelled, now.maxQueueDepth,
         w.meanArrivalToPresentUs / 1000.0, w.meanPreparationUs / 1000.0, w.meanPresentCallUs / 1000.0,
         (unsigned long long)t.rebases, (unsigned long long)t.rateChanges,
         (unsigned long long)t.phaseResets), length);

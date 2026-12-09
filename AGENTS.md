@@ -93,7 +93,8 @@ Everything else under `app/` is upstream Moonlight code.
 - **VRR presentation** stays bounded: at most 4 waiting frames plus the one
   presented, stale frames replaced rather than buffered, VRR qualified only on
   a known refresh rate, and any unmet requirement keeps synchronized fixed
-  pacing. Non-VRR sessions keep the classic pacer unchanged.
+  pacing. Non-VRR sessions keep the classic pacer unchanged unless the
+  per-profile Fixed-refresh pacing setting (off by default) is on.
 - **Streaming profiles** keep stream settings per profile and input, interface
   and language settings global; existing flat settings are captured once as
   the Default profile.

@@ -483,6 +483,79 @@ void testSynchronizedPresentMode()
 
 }
 
+void testFixedRefreshPlansOnTheGrid()
+{
+    SessionConfig c = config(60, 60, 1, false, PresentProtection::SoftwareFloor);
+    c.fixedRefresh = true;
+    c.fixedRefreshFramePacing = true;
+    TimingController controller(c);
+    const uint64_t period = 16667;
+    const uint64_t phase = 1000000;
+
+    // Without display feedback the source schedule applies.
+    FrameTiming t;
+    t.frameNumber = 0;
+    t.rtpTimestamp = 0;
+    t.timestampValid = true;
+    t.readyUs = phase;
+    t.receiveUs = phase;
+    Decision d = controller.schedule(t, phase);
+    assert(!d.refreshPlanned);
+    assert(d.replacementWaitUs == 0);
+    Submission s;
+    s.presented = true;
+    s.submitUs = d.targetUs;
+    s.preparationUs = 1000;
+    s.readyUs = phase + 1000;
+    s.presentId = 1;
+    controller.noteSubmission(s);
+    assert(!controller.stats().refreshGridValid);
+
+    // Display times on a 60 Hz grid teach the refresh grid. Uncertain ones
+    // are ignored.
+    DisplayedPresent uncertain;
+    uncertain.displayUs = phase + period / 2;
+    uncertain.uncertaintyUs = 600;
+    controller.notePresentation(uncertain);
+    for (uint64_t k = 0; k < 10; ++k) {
+        DisplayedPresent displayed;
+        displayed.displayUs = phase + k * period;
+        displayed.uncertaintyUs = 10;
+        controller.notePresentation(displayed);
+    }
+    assert(controller.stats().refreshGridValid);
+    assert(controller.stats().displayFeedback == 10);
+
+    // The next frame is prepared at once and planned on the first refresh
+    // it can make; no software floor holds it.
+    const uint64_t now = phase + 12 * period + 1000;
+    t.frameNumber = 1;
+    t.rtpTimestamp = 1500;
+    t.readyUs = now;
+    t.receiveUs = now;
+    d = controller.schedule(t, now);
+    assert(d.refreshPlanned);
+    assert(d.renderStartUs <= now);
+    assert(d.targetUs == now);
+    assert(d.refreshUs == phase + 13 * period);
+    assert(d.intendedTargetUs < d.refreshUs);
+    assert(controller.earliestSubmissionUs() == 0);
+    s.submitUs = now + 1000;
+    s.readyUs = now + 1000;
+    s.presentId = 2;
+    controller.noteSubmission(s);
+
+    // A VRR session never plans refreshes.
+    TimingController vrr(config(60, 60));
+    for (uint64_t k = 0; k < 10; ++k) {
+        DisplayedPresent displayed;
+        displayed.displayUs = phase + k * period;
+        vrr.notePresentation(displayed);
+    }
+    assert(!vrr.stats().refreshGridValid);
+    assert(!vrr.schedule(t, now).refreshPlanned);
+}
+
 int main()
 {
     testRatePolicy();
@@ -501,6 +574,7 @@ int main()
     testReconnectRebases();
     testLossDoesNotTeachTheBuffer();
     testSynchronizedPresentMode();
+    testFixedRefreshPlansOnTheGrid();
     std::puts("vrr-timing: all tests passed");
     return 0;
 }

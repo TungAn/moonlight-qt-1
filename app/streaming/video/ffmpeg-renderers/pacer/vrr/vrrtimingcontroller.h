@@ -1,10 +1,12 @@
 #pragma once
 
+#include "refreshslots.h"
 #include "vrrintervalbuffer.h"
 #include "vrrsmoother.h"
 #include "vrrsourceclock.h"
 #include "vrrtypes.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 
@@ -28,6 +30,13 @@ namespace Vrr {
 // one display period to the previous present are latched (synchronized to
 // the next refresh) when the presenter can do that natively; otherwise a
 // software floor of one display period plus a guard applies.
+//
+// With fixed refresh (SessionConfig::fixedRefresh) the display shows each
+// frame on the first refresh whose compositor cutoff it made, so sub-refresh
+// targets only cost latency. Once display feedback has taught RefreshSlots
+// the refresh grid, each frame is prepared on arrival and submitted when
+// ready, held at most until its predecessor's refresh; the schedule above
+// still runs for its source clock but no longer sets the target.
 class TimingController {
 public:
     struct Stats {
@@ -52,6 +61,17 @@ public:
         uint64_t rebases = 0;
         uint64_t rateChanges = 0;
         uint64_t phaseResets = 0;
+        // Fixed refresh: whether the refresh grid is learned, the cutoff
+        // lead before each refresh, the current standing lead, frames that
+        // slipped a refresh, frames dropped to release a refresh, and
+        // display feedback samples received.
+        bool refreshGridValid = false;
+        uint64_t refreshPeriodUs = 0;
+        uint64_t refreshCutoffLeadUs = 0;
+        uint64_t refreshStandingUs = 0;
+        uint64_t refreshSlips = 0;
+        uint64_t refreshReleases = 0;
+        uint64_t displayFeedback = 0;
     };
 
     explicit TimingController(const SessionConfig& config);
@@ -63,6 +83,9 @@ public:
     // The software spacing floor for the decision just made; 0 if none.
     uint64_t earliestSubmissionUs() const;
     void noteSubmission(const Submission& submission);
+    // Fixed refresh: a display time the presenter reported for an earlier
+    // present. Teaches the refresh grid and the compositor's cutoff.
+    void notePresentation(const DisplayedPresent& displayed);
 
     // A frame older than this, with a newer frame waiting behind it, is stale
     // and replaced. Never less than two source intervals, and never less than
@@ -87,9 +110,11 @@ private:
         bool intervalValid = false;
         bool absorbable = false;
         bool latched = false;
+        bool refreshPlanned = false;
     };
 
     void rebase();
+    void planRefresh(Decision& decision, uint64_t nowUs);
     void updateDelay();
     uint64_t delayMinimumUs() const;
     uint64_t delayMaximumUs() const;
@@ -129,6 +154,18 @@ private:
     uint64_t m_EpochCandidateMilliHz = 0;
     uint64_t m_EpochCandidateSinceUs = 0;
     std::deque<std::pair<int, uint64_t>> m_EpochDemands;
+
+    // Fixed refresh: the refresh grid, and recent presents awaiting their
+    // display feedback.
+    struct Present {
+        uint64_t id = 0;
+        uint64_t submitUs = 0;
+        uint64_t displayUs = 0;
+    };
+    RefreshSlots m_Slots;
+    std::array<Present, 32> m_Presents{};
+    size_t m_PresentNext = 0;
+    uint64_t m_LastDisplayedId = 0;
 
     Pending m_Pending;
     Stats m_Stats;
