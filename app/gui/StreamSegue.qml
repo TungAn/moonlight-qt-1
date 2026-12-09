@@ -7,12 +7,43 @@ import Session 1.0
 import SystemProperties 1.0
 
 Item {
+    id: segue
     property Session session
     property string appName
     property string stageText : isResume ? qsTr("Resuming %1...").arg(appName) :
                                            qsTr("Starting %1...").arg(appName)
     property bool isResume : false
     property bool quitAfter : false
+
+    // BenQ GR10 dock VRR recovery (Session.recoverDockVrr) runs before the
+    // stream starts; its warning joins the launch warnings.
+    property bool dockVrrPending: false
+    property string dockVrrWarning: ""
+
+    Keys.onPressed: function(event) {
+        if (dockVrrPending && (event.key === Qt.Key_Escape || event.key === Qt.Key_Back)) {
+            cancelDockPreflight()
+            event.accepted = true
+        }
+    }
+
+    function cancelDockPreflight()
+    {
+        if (!dockVrrPending) return
+        session.cancelDockVrrRecovery()
+        dockVrrPending = false
+        sessionFinished(0)
+        sessionReadyForDeletion()
+    }
+
+    function startStream()
+    {
+        stageText = isResume ? qsTr("Resuming %1...").arg(appName) :
+                               qsTr("Starting %1...").arg(appName)
+        // Shown again once session.initialize() has finished probing (see onLoaded)
+        stageSpinner.visible = false
+        streamLoader.active = true
+    }
 
     function stageStarting(stage)
     {
@@ -101,6 +132,11 @@ Item {
     }
 
     StackView.onDeactivating: {
+        if (dockVrrPending && session) {
+            session.cancelDockVrrRecovery()
+            dockVrrPending = false
+        }
+
         // Show the toolbar again when popped off the stack
         toolBar.visible = true
 
@@ -125,8 +161,25 @@ Item {
         // since it may currently be using the SDL video subsystem
         SystemProperties.waitForAsyncLoad()
 
-        // Kick off the stream
-        streamLoader.active = true
+        // Restore lost dock VRR first when that is enabled, then kick off the stream
+        session.dockVrrChecked.connect(function(result) {
+            if (!dockVrrPending || stackView.currentItem !== segue) return
+            if (result === "skipped usb-access-denied") {
+                dockVrrWarning = qsTr("Pyrolight could not access the BenQ dock. Check the current user's USB device permissions.")
+            } else if (result.indexOf("failed ") === 0 || result.indexOf("skipped ") === 0) {
+                dockVrrWarning = qsTr("Pyrolight could not restore dock VRR. Check the dock connection and the log for details.")
+            }
+            dockVrrPending = false
+            startStream()
+        })
+        dockVrrPending = session.recoverDockVrr(window)
+        if (dockVrrPending) {
+            stageText = qsTr("Checking dock VRR…")
+            stageSpinner.visible = true
+            forceActiveFocus()
+        } else {
+            startStream()
+        }
     }
 
     Timer {
@@ -174,9 +227,16 @@ Item {
             startSessionTimer.interval = 0
 
             // Display the toasts together in a vertical centered arrangement
+            var warnings = []
+            for (var w = 0; w < session.launchWarnings.length; w++) {
+                warnings.push(session.launchWarnings[w])
+            }
+            if (dockVrrWarning) {
+                warnings.push(dockVrrWarning)
+            }
             var yOffset = 0
-            for (var i = 0; i < session.launchWarnings.length; i++) {
-                var text = session.launchWarnings[i]
+            for (var i = 0; i < warnings.length; i++) {
+                var text = warnings[i]
                 console.warn(text)
 
                 // Show the tooltip for 3 seconds
@@ -219,6 +279,17 @@ Item {
 
             wrapMode: Text.Wrap
         }
+    }
+
+    Button {
+        id: dockCancelButton
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 50
+        visible: segue.dockVrrPending
+        onVisibleChanged: if (visible) forceActiveFocus()
+        text: qsTr("Cancel")
+        onClicked: segue.cancelDockPreflight()
     }
 
     Label {

@@ -4,6 +4,9 @@
 #include <QSemaphore>
 #include <QQuickWindow>
 
+#include <atomic>
+#include <memory>
+
 #include <Limelight.h>
 #include <PyroWave.h>
 #include <opus_multistream.h>
@@ -115,6 +118,10 @@ public:
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
+    // BenQ GR10 dock VRR recovery before streaming (Linux; Steam Deck only).
+    // Returns true when a check started; dockVrrChecked() reports its result.
+    Q_INVOKABLE bool recoverDockVrr(QQuickWindow* window);
+    Q_INVOKABLE void cancelDockVrrRecovery();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
 
     static
@@ -146,6 +153,7 @@ public:
     QJsonObject integrationWindowState() const;
 
 signals:
+    void dockVrrChecked(const QString& result);
     void stageStarting(QString stage);
 
     void stageFailed(QString stage, int errorCode, QString failingPorts);
@@ -305,6 +313,7 @@ private:
     bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
+    std::shared_ptr<std::atomic_bool> m_DockVrrCancel;
     bool m_UnexpectedTermination;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;

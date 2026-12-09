@@ -45,6 +45,12 @@ public:
     Q_INVOKABLE void waitForAsyncLoad();
     Q_INVOKABLE void refreshDisplays();
 
+    // BenQ GR10 dock (USB 04a5:b103) VRR recovery: absent, present but not
+    // accessible to this user, or ready (see streaming/gr10recovery.h)
+    enum BenqGr10State { Gr10Absent, Gr10Unavailable, Gr10Ready };
+    Q_ENUM(BenqGr10State)
+    Q_INVOKABLE static BenqGr10State benqGr10State();
+
 signals:
     void unmappedGamepadsChanged();
     void hasHardwareAccelerationChanged();

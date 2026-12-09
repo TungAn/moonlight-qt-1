@@ -2,6 +2,8 @@
 #include "utils.h"
 #include "displaybackend.h"
 
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QLibraryInfo>
 #include <QSysInfo>
@@ -9,6 +11,10 @@
 
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
+
+#ifdef Q_OS_LINUX
+#include "streaming/gr10recovery.h"
+#endif
 
 #ifdef Q_OS_WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -217,6 +223,26 @@ void SystemProperties::waitForAsyncLoad()
     if (systemPropertyQueryThread) {
         systemPropertyQueryThread->wait();
     }
+}
+
+SystemProperties::BenqGr10State SystemProperties::benqGr10State()
+{
+#ifdef Q_OS_LINUX
+    const QDir usb(QStringLiteral("/sys/bus/usb/devices"));
+    for (const QString& name : usb.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (name.contains(':')) {
+            continue; // USB interface, not the device descriptor
+        }
+        const QDir device(usb.filePath(name));
+        QFile vendor(device.filePath(QStringLiteral("idVendor")));
+        QFile product(device.filePath(QStringLiteral("idProduct")));
+        if (vendor.open(QIODevice::ReadOnly) && vendor.readAll().trimmed() == "04a5" &&
+                product.open(QIODevice::ReadOnly) && product.readAll().trimmed() == "b103") {
+            return Gr10Recovery::deviceAccess() == 1 ? Gr10Ready : Gr10Unavailable;
+        }
+    }
+#endif
+    return Gr10Absent;
 }
 
 void SystemProperties::refreshDisplays()

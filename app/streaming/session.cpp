@@ -4,6 +4,14 @@
 #include "streaming/vrrratepolicy.h"
 #include "streaming/video/ffmpeg-renderers/pacer/vrr/vrrtypes.h"
 #include "backend/richpresencemanager.h"
+#include "backend/systemproperties.h"
+
+#ifdef Q_OS_LINUX
+#include <QDir>
+#include <QFile>
+#include <QScreen>
+#include "gr10recovery.h"
+#endif
 
 #include <cmath>
 #include <Limelight.h>
@@ -665,7 +673,83 @@ Session::~Session()
     // NB: This may not get destroyed for a long time! Don't put any non-trivial cleanup here.
     // Use Session::exec() or DeferredSessionCleanupTask instead.
 
+    cancelDockVrrRecovery();
     SDL_DestroyMutex(m_DecoderLock);
+}
+
+bool Session::recoverDockVrr(QQuickWindow* window)
+{
+#ifdef Q_OS_LINUX
+    if (!m_Preferences->benqGr10VrrRestart || !m_Preferences->enableVrr || !m_Preferences->enableVsync ||
+            !window || !window->screen() || m_DockVrrCancel) {
+        return false;
+    }
+
+    if (SystemProperties::benqGr10State() == SystemProperties::Gr10Absent) {
+        qInfo() << "BenQ GR10 preflight skipped: supported controller not detected";
+        return false;
+    }
+
+    const QString output = window->screen()->name();
+    if (output != QStringLiteral("DP-1") && output != QStringLiteral("DP1")) {
+        // A Gamescope virtual screen cannot identify the physical connector.
+        // Only use it when DP-1 is the sole enabled output.
+        const auto desktop = qgetenv("XDG_CURRENT_DESKTOP").toLower().split(':');
+        const auto name = output.toUpper();
+        const bool namedOtherConnector = name.startsWith("EDP") || name.startsWith("LVDS") ||
+            name.startsWith("DP") || name.startsWith("HDMI") || name.startsWith("DSI");
+        if (!desktop.contains("gamescope") || namedOtherConnector) {
+            qInfo() << "BenQ GR10 preflight skipped: selected output" << output;
+            return false;
+        }
+
+        const QDir drm(QStringLiteral("/sys/class/drm"));
+        QStringList enabled;
+        for (const QString& connector : drm.entryList({"card*-*"}, QDir::Dirs)) {
+            QFile state(drm.filePath(connector + "/enabled"));
+            const auto status = state.open(QIODevice::ReadOnly) ? state.readAll().trimmed() : QByteArray();
+            if (status == "enabled") {
+                enabled.append(connector);
+            } else if (status != "disabled") {
+                qInfo() << "BenQ GR10 preflight skipped: DRM output state unavailable" << connector;
+                return false;
+            }
+        }
+        if (enabled != QStringList{QStringLiteral("card0-DP-1")}) {
+            qInfo() << "BenQ GR10 preflight skipped: ambiguous Gamescope output" << enabled;
+            return false;
+        }
+    }
+
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
+    auto result = std::make_shared<QString>();
+    m_DockVrrCancel = cancelled;
+    auto* thread = QThread::create([cancelled, result]() {
+        *result = Gr10Recovery::run(*cancelled);
+    });
+    connect(thread, &QThread::finished, this, [this, cancelled, result]() {
+        if (m_DockVrrCancel != cancelled) {
+            return;
+        }
+        m_DockVrrCancel.reset();
+        qInfo() << "BenQ GR10 preflight result:" << *result;
+        emit dockVrrChecked(*result);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+    return true;
+#else
+    Q_UNUSED(window);
+    return false;
+#endif
+}
+
+void Session::cancelDockVrrRecovery()
+{
+    if (m_DockVrrCancel) {
+        m_DockVrrCancel->store(true);
+        m_DockVrrCancel.reset();
+    }
 }
 
 bool Session::initialize(QQuickWindow* qtWindow)

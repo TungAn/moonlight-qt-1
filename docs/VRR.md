@@ -234,6 +234,24 @@ needs no host support: against a host that captures on a fixed clock, the
 controller learns that cadence (including skipped frames) from RTP and still
 removes delivery jitter.
 
+## BenQ GR10 dock recovery
+
+A Steam Deck (Valve `Jupiter` or `Galileo`) driving a VRR display through a
+BenQ GR10 dock (USB `04a5:b103`) on `DP-1` can come up with the connector's
+`vrr_capable` property at 0. With **Restore lost VRR through a BenQ GR10 dock**
+(global, off by default, shown under the VRR settings when such a dock is
+present), a VRR session checks the connector before it starts and, when VRR is
+missing, resets the dock's USB-PD controller once (`app/streaming/gr10recovery.*`,
+from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt)). The
+launch screen shows "Checking dock VRR…" with a Cancel button until the dock
+re-enumerates and the display reports VRR again (at most about 30 seconds); USB
+and Ethernet on the dock briefly disconnect. The reset is attempted once per
+dock and display attachment, at most once a minute, under a lock in the runtime
+directory, and never on other hardware or when the output is ambiguous. The
+user needs write access to the dock's USB device node. Every outcome is logged
+as `BenQ GR10 preflight result:`; a skipped or failed recovery adds a launch
+warning and the stream starts anyway.
+
 ## Diagnostics
 
 The performance overlay adds:

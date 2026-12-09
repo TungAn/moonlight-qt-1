@@ -1194,6 +1194,33 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: benqGr10Check
+                    // Rechecked while VRR is on, so a dock connected later appears
+                    property int dockState: SystemProperties.Gr10Absent
+                    width: parent.width
+                    hoverEnabled: true
+                    visible: vrrCheck.checked && dockState !== SystemProperties.Gr10Absent
+                    text: qsTr("Restore lost VRR through a BenQ GR10 dock")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.benqGr10VrrRestart
+                    onCheckedChanged: StreamingPreferences.benqGr10VrrRestart = checked
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("On a Steam Deck, when a VRR-capable display connected through a BenQ GR10 dock reports no VRR support, restart the dock once before streaming. USB and Ethernet briefly disconnect. Enable only for a VRR-capable display.") +
+                                  (dockState === SystemProperties.Gr10Unavailable ?
+                                       "\n\n" + qsTr("Pyrolight cannot access this dock: connect it directly to the Steam Deck and give the current user permission to use its USB device.") : "")
+
+                    Timer {
+                        interval: 2000
+                        repeat: true
+                        triggeredOnStart: true
+                        running: vrrCheck.checked
+                        onTriggered: benqGr10Check.dockState = SystemProperties.benqGr10State()
+                    }
+                }
+
+                CheckBox {
                     id: enableHdr
                     width: parent.width
                     text: qsTr("Enable HDR")

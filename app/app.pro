@@ -679,3 +679,9 @@ enable-pyrowave {
     SOURCES += streaming/video/pyrowaveframing.cpp
     HEADERS += streaming/video/pyrowaveframing.h
 }
+
+linux {
+    # BenQ GR10 dock VRR recovery before streaming on a Steam Deck (dlopens libdrm)
+    SOURCES += streaming/gr10recovery.cpp
+    HEADERS += streaming/gr10recovery.h
+}

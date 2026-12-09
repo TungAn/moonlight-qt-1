@@ -67,6 +67,7 @@
 #define SER_SWAPFACEBUTTONS "swapfacebuttons"
 #define SER_CAPTURESYSKEYS "capturesyskeys"
 #define SER_KEEPAWAKE "keepawake"
+#define SER_BENQGR10VRRRESTART "benqgr10vrrrestart"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 #define SER_ENABLEVRR "enablevrr"
@@ -192,6 +193,7 @@ void StreamingPreferences::loadLegacySettings(QSettings& settings)
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
+    benqGr10VrrRestart = settings.value(SER_BENQGR10VRRRESTART, false).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
@@ -571,6 +573,7 @@ void StreamingPreferences::saveGlobalSettings(QSettings& settings) const
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
     settings.setValue(SER_KEEPAWAKE, keepAwake);
+    settings.setValue(SER_BENQGR10VRRRESTART, benqGr10VrrRestart);
 }
 
 bool StreamingPreferences::profileExists(QSettings& settings, const QString& profileId) const
@@ -1046,7 +1049,7 @@ const QSet<QString> globalIntegrationSettings {
     "absoluteTouchMode", "connectionWarnings", "configurationWarnings", "richPresence",
     "gamepadMouse", "detectNetworkBlocking", "uiDisplayMode", "swapMouseButtons",
     "backgroundGamepad", "reverseScrollDirection", "swapFaceButtons", "keepAwake",
-    "captureSysKeysMode", "language"
+    "captureSysKeysMode", "language", "benqGr10VrrRestart"
 };
 
 QString integrationCategory(const QString& name)
@@ -1119,7 +1122,7 @@ QJsonObject StreamingPreferences::integrationSnapshot() const
             QJsonObject{{"value", 0}, {"label", "Smoothest"}, {"supported", true}},
             QJsonObject{{"value", 1}, {"label", "Balanced"}, {"supported", true}},
             QJsonObject{{"value", 2}, {"label", "Lowest latency"}, {"supported", true}}};
-        if (name.startsWith("vrr") || name == "smoothVrrFrameTiming") descriptor["requires"] = "enableVrr";
+        if (name.startsWith("vrr") || name == "smoothVrrFrameTiming" || name == "benqGr10VrrRestart") descriptor["requires"] = "enableVrr";
         if (name == "micEchoCancel") descriptor["requires"] = "enableMicrophone";
         if (name == "bitrateKbps") descriptor["disabledWhen"] = "autoAdjustBitrate";
         registry.append(descriptor);
