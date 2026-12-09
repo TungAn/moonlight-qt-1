@@ -129,7 +129,19 @@ live network rate controller.
 | Source | `vendor/pyrowave` of [`karsyboy/pyroshine`](https://github.com/karsyboy/pyroshine) at `52b4103bb6e7470f8455b14509bc6511871b28b7` ([upstream PyroWave](https://github.com/Themaister/pyrowave) plus `vendor/pyrowave-patches/`) |
 | C API | `pyrowave-shared` 1.1.0; `app/app.pro` rejects other versions |
 | Granite | `53090429539bf3404250d18fe58db971f0907c04` via `checkout_granite.sh` |
+| Local patches | `patches/pyrowave/*.patch`, applied to that tree by every workflow (decoder only) |
 | Bitstream family | `186f0393` |
+
+This fork applies a small decoder-only patch series on top of the pinned tree,
+from the repository root with `git apply --directory=deps/PyroWave`:
+
+| Patch | Change |
+| --- | --- |
+| `0001-decoder-skip-empty-444-detail-bands.patch` | From [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt) (`0d3d22ea`, `5ffc1f4a`). When a 4:4:4 component has no finest-level detail records, skip dequantizing three all-zero layers and let the final compute iDWT supply the zeros (`LowpassOnly`, `constant_id = 2`), once two consecutive frames agree. Output is identical: `wavelet_dequant.comp` writes zeros for a block with no payload. `shaders/slangmosh.hpp` carries the recompiled `idwt` programs and reflection; the other programs are unchanged. |
+
+The series changes neither the bitstream nor the C API. Drop a patch when the
+pinned Pyroshine tree provides its behavior; a patch that no longer applies
+fails the build.
 
 The pin appears in [build-appimage.yml](../.github/workflows/build-appimage.yml),
 [release.yml](../.github/workflows/release.yml) and the build instructions; keep

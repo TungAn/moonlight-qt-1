@@ -39,6 +39,7 @@ git clone --filter=blob:none --no-checkout https://github.com/karsyboy/pyroshine
 git -C deps/pyroshine sparse-checkout set vendor/pyrowave
 git -C deps/pyroshine checkout 52b4103bb6e7470f8455b14509bc6511871b28b7
 cp -a deps/pyroshine/vendor/pyrowave deps/PyroWave
+for patch in patches/pyrowave/*.patch; do git apply --directory=deps/PyroWave "$patch"; done
 (cd deps/PyroWave && ./checkout_granite.sh)
 cmake -S deps/PyroWave -B build/pyrowave \
   -DCMAKE_BUILD_TYPE=Release \

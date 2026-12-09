@@ -61,7 +61,15 @@ jobs:
 
       - name: Use the vendored PyroWave tree
         shell: bash
-        run: mv deps/pyroshine/vendor/pyrowave deps/PyroWave
+        run: |
+          set -euo pipefail
+          mv deps/pyroshine/vendor/pyrowave deps/PyroWave
+          # Local decoder patches (patches/pyrowave), applied from the
+          # repository root: run inside deps/PyroWave, git apply would resolve
+          # the paths against this work tree and skip the files.
+          for patch in patches/pyrowave/*.patch; do
+            git apply --verbose --directory=deps/PyroWave "$patch"
+          done
 
       - name: Install build dependencies
         shell: bash

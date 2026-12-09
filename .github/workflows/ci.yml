@@ -150,7 +150,15 @@ jobs:
       - name: Use the vendored PyroWave tree
         if: matrix.pyrowave
         shell: bash
-        run: mv deps/pyroshine/vendor/pyrowave deps/PyroWave
+        run: |
+          set -euo pipefail
+          mv deps/pyroshine/vendor/pyrowave deps/PyroWave
+          # Local decoder patches (patches/pyrowave), applied from the
+          # repository root: run inside deps/PyroWave, git apply would resolve
+          # the paths against this work tree and skip the files.
+          for patch in patches/pyrowave/*.patch; do
+            git apply --verbose --directory=deps/PyroWave "$patch"
+          done
 
       # The PyroWave C API uses Vulkan 1.4 types; Ubuntu 24.04 ships 1.3
       # headers, so use the LunarG SDK version the release build uses.

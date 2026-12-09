@@ -122,7 +122,9 @@ Everything else under `app/` is upstream Moonlight code.
 - The PyroWave pin is a Pyroshine commit (`52b4103`, C API 1.1.0) whose
   `vendor/pyrowave` every workflow builds; it appears in every workflow,
   `CONTRIBUTING.md` and `docs/PYROWAVE.md`; keep them identical (CI checks).
-  Change PyroWave only through Pyroshine's `vendor/pyrowave-patches/`. The host
+  Change PyroWave only through Pyroshine's `vendor/pyrowave-patches/`, except
+  this fork's decoder-only `patches/pyrowave/` series, which every workflow
+  applies on top (see `docs/PYROWAVE.md`; no bitstream or C API changes). The host
   may build a newer series; the bitstream family (`186f0393`) must stay decodable.
 - Fork code must compile on Windows (MSVC, `min`/`max` macros) and Linux; tests
   include a Windows-macro build of the frame rules.
