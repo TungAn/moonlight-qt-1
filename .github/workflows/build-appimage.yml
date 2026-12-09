@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: karsyboy/pyroshine
-          ref: 4f1a90b0cc6d2d58663ee29c8a3b8a80e55f3cc2
+          ref: 52b4103bb6e7470f8455b14509bc6511871b28b7
           path: deps/pyroshine
           sparse-checkout: vendor/pyrowave
           fetch-depth: 1
@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: libsdl-org/SDL
-          ref: release-3.4.18
+          ref: ae7dae5b630d870d02795878d0109d67c212518e
           path: deps/SDL
           persist-credentials: false
 
@@ -100,7 +100,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: libsdl-org/sdl2-compat
-          ref: release-2.32.74
+          ref: 0cc83e9ad87e0f7881914862661da24c8c457eef
           path: deps/sdl2-compat
           persist-credentials: false
 
@@ -148,7 +148,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haasn/libplacebo
-          ref: 92b5ac6db79f4d680eb656692f7bf51e9606f42a
+          ref: v7.387.0
           path: deps/libplacebo
           submodules: recursive
           persist-credentials: false
@@ -157,7 +157,6 @@ jobs:
         working-directory: deps/libplacebo
         run: |
           set -euo pipefail
-          git apply ../../app/deploy/linux/appimage/*.patch
           meson setup build -Dvulkan=enabled -Dopengl=disabled -Ddemos=false
           ninja -C build
           # Meson is installed in the runner user's Python site. Running the
@@ -171,7 +170,7 @@ jobs:
       - name: Build dav1d
         working-directory: deps
         env:
-          DAV1D_VERSION: 1.5.4
+          DAV1D_VERSION: 1.5.5
         run: |
           set -euo pipefail
           git clone --branch "${DAV1D_VERSION}" --depth 1 https://code.videolan.org/videolan/dav1d.git
@@ -185,7 +184,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: FFmpeg/FFmpeg
-          ref: n9.0.2
+          ref: n9.1
           path: deps/FFmpeg
           persist-credentials: false
 

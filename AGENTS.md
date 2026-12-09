@@ -119,7 +119,7 @@ Everything else under `app/` is upstream Moonlight code.
   compatible with upstream-style hosts (Sunshine, GameStream) for standard
   codecs. Capability bits and SDP attributes are shared contracts; change them
   only together with the host and common-c.
-- The PyroWave pin is a Pyroshine commit (`4f1a90b`, C API 1.1.0) whose
+- The PyroWave pin is a Pyroshine commit (`52b4103`, C API 1.1.0) whose
   `vendor/pyrowave` every workflow builds; it appears in every workflow,
   `CONTRIBUTING.md` and `docs/PYROWAVE.md`; keep them identical (CI checks).
   Change PyroWave only through Pyroshine's `vendor/pyrowave-patches/`. The host
@@ -142,7 +142,7 @@ ctest --test-dir build/tests --output-on-failure
 ```
 
 - Protocol or framing changes: also run common-c's suite with
-  `-DPYROWAVE_PROTOCOL_TESTS=ON -DCONTROLLER_PROTOCOL_TESTS=ON -DAUDIO_QUALITY_TESTS=ON -DMICROPHONE_TESTS=ON`.
+  `-DPYROWAVE_PROTOCOL_TESTS=ON -DCONTROLLER_PROTOCOL_TESTS=ON -DAUDIO_QUALITY_TESTS=ON -DMICROPHONE_TESTS=ON -DREPLAY_WINDOW_TESTS=ON`.
 - Preferences or profile changes: run `app/tests/streamingpreferences_test.pro` and `app/tests/settingsapi_test.pro`.
 - Decoder or renderer changes: build with `CONFIG+=enable-pyrowave` and run the
   renderer smoke test on a Vulkan-capable display.

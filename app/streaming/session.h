@@ -1,9 +1,11 @@
 #pragma once
 
+#include <QMap>
 #include <QSemaphore>
 #include <QQuickWindow>
 
 #include <Limelight.h>
+#include <PyroWave.h>
 #include <opus_multistream.h>
 #include "settings/streamingpreferences.h"
 #include "input/input.h"
@@ -82,10 +84,13 @@ public:
             }
         }
 
-        if (serverCodecModes & SCM_PYROWAVE) mask |= VIDEO_FORMAT_PYROWAVE;
-        if (serverCodecModes & SCM_PYROWAVE_444) mask |= VIDEO_FORMAT_PYROWAVE_444;
-        if (serverCodecModes & SCM_PYROWAVE_HDR) mask |= VIDEO_FORMAT_PYROWAVE_HDR;
-        serverCodecModes &= ~SCM_MASK_PYROWAVE;
+        // Current or legacy PyroWave bits (the legacy ones are also MPEG-2 and
+        // H.263+, which DESCRIBE tells apart; Pyrolight offers neither).
+        const int pyroWaveModes = LiPyroWaveAdvertisedModes(serverCodecModes);
+        if (pyroWaveModes & SCM_PYROWAVE) mask |= VIDEO_FORMAT_PYROWAVE;
+        if (pyroWaveModes & SCM_PYROWAVE_444) mask |= VIDEO_FORMAT_PYROWAVE_444;
+        if (pyroWaveModes & SCM_PYROWAVE_HDR) mask |= VIDEO_FORMAT_PYROWAVE_HDR;
+        serverCodecModes &= ~(SCM_MASK_PYROWAVE | SCM_MASK_PYROWAVE_LEGACY | SCM_PYROWAVE_RECORD_HDR444);
 
         // Make sure nobody forgets to update this for new SCM values
         SDL_assert(serverCodecModes == 0);
@@ -187,7 +192,8 @@ private:
     // Qualify VRR presentation for a stream window on `displayIndex`.
     VRR_PARAMETERS qualifyVrr(int displayIndex, int& fallbackReason) const;
 
-    void getWindowDimensions(int& x, int& y,
+    void getWindowDimensions(int desiredWidth, int desiredHeight, bool onlyPixelPerfect,
+                             int& x, int& y,
                              int& width, int& height);
 
     void toggleFullscreen();
@@ -296,7 +302,6 @@ private:
     SDL_Window* m_Window;
     IVideoDecoder* m_VideoDecoder;
     SDL_mutex* m_DecoderLock;
-    bool m_AudioDisabled;
     bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;

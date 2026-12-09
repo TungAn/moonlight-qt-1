@@ -1,5 +1,6 @@
 #include <QString>
 
+#include <algorithm>
 #include <vector>
 
 // HACK: Include before vaapi.h to prevent conflicts with Xlib.h
@@ -15,8 +16,11 @@
 
 #include <SDL_syswm.h>
 
-#include <unistd.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #ifdef LIBVA_WAYLAND_DLOPEN
 #include <dlfcn.h>
@@ -1092,7 +1096,7 @@ VAAPIRenderer::canExportEGL() {
     VADRMPRIMESurfaceDescriptor descriptor;
 
     return (qgetenv("VAAPI_EGL_SEPARATE_LAYERS") != "1" && canExportSurfaceHandle(VA_EXPORT_SURFACE_COMPOSED_LAYERS, &descriptor)) ||
-           canExportSurfaceHandle(VA_EXPORT_SURFACE_SEPARATE_LAYERS, &descriptor);
+           (!(m_VideoFormat & VIDEO_FORMAT_MASK_YUV444) && canExportSurfaceHandle(VA_EXPORT_SURFACE_SEPARATE_LAYERS, &descriptor));
 }
 
 AVPixelFormat VAAPIRenderer::getEGLImagePixelFormat() {
@@ -1127,7 +1131,7 @@ VAAPIRenderer::initializeEGL(IFFmpegRenderer* eglRenderer,
     }
 
     // Prefer exporting composed images absent a user override or lack of support for exporting or importing
-    if (qgetenv("VAAPI_EGL_SEPARATE_LAYERS") == "1") {
+    if (!(m_VideoFormat & VIDEO_FORMAT_MASK_YUV444) && qgetenv("VAAPI_EGL_SEPARATE_LAYERS") == "1") {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Exporting separate layers due to environment variable override");
         m_EglExportType = EglExportType::Separate;
@@ -1159,6 +1163,12 @@ VAAPIRenderer::initializeEGL(IFFmpegRenderer* eglRenderer,
 
     // Let's probe for EGL import support on separate layers too, but only warn if it's not supported
     if (m_EglExportType == EglExportType::Separate) {
+        if (m_VideoFormat & VIDEO_FORMAT_MASK_YUV444) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Separate layer export is not supported for YUV444 streams");
+            return false;
+        }
+
         if (!canExportSurfaceHandle(VA_EXPORT_SURFACE_SEPARATE_LAYERS, &descriptor)) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "Exporting separate layers is not supported by the VAAPI driver");

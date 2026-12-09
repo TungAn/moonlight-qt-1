@@ -1,0 +1,150 @@
+---
+name: Build Windows x64
+
+# release.yml's Windows job for this fork's branch: builds the installer and
+# portable zip with the local moonlight-common-c patches applied and uploads
+# them as workflow artifacts instead of publishing a release.
+
+on:
+  push:
+    branches:
+      - pyrolight-windows
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 installer and portable build
+    runs-on: windows-2025
+    env:
+      PYROWAVE_PREFIX: ${{ github.workspace }}\build\pyrowave-install
+      PYROWAVE_SOURCE: ${{ github.workspace }}\deps\PyroWave
+
+    steps:
+      - name: Check out Pyrolight
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set build version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < app/version.txt)-tungan.${GITHUB_RUN_NUMBER}"
+          echo "CI_VERSION=${version}" >> "${GITHUB_ENV}"
+          echo "Building Pyrolight ${version}"
+
+      # Local fixes to moonlight-common-c, kept here instead of in a fork of it
+      - name: Apply moonlight-common-c patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          for patch in patches/moonlight-common-c/*.patch; do
+            git -C moonlight-common-c/moonlight-common-c apply --verbose "$GITHUB_WORKSPACE/$patch"
+          done
+
+      # PyroWave is vendored in Pyroshine (vendor/pyrowave: upstream plus its
+      # patch series); build the decoder from that tree at a pinned commit.
+      - name: Check out the vendored PyroWave
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: karsyboy/pyroshine
+          ref: 52b4103bb6e7470f8455b14509bc6511871b28b7
+          path: deps/pyroshine
+          sparse-checkout: vendor/pyrowave
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Use the vendored PyroWave tree
+        shell: bash
+        run: mv deps/pyroshine/vendor/pyrowave deps/PyroWave
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@48d3ad6db93f3627c8ee7a0454bc6f3744f7e730 # v4.3.1
+        with:
+          version: 6.10.2
+          arch: win64_msvc2022_64
+          cache: true
+          tools: tools_qtcreator_gui
+
+      - name: Download Moonlight Windows dependencies
+        shell: pwsh
+        run: ./setup-deps.ps1 -Architecture x64
+
+      - name: Prepare PyroWave dependencies
+        shell: bash
+        working-directory: deps/PyroWave
+        run: |
+          set -euo pipefail
+          # Pins Granite and applies the vendored Granite patches.
+          ./checkout_granite.sh
+          test "$(git -C Granite rev-parse HEAD)" = "53090429539bf3404250d18fe58db971f0907c04"
+
+      - name: Build and install PyroWave
+        shell: pwsh
+        run: |
+          cmake -S deps/PyroWave -B build/pyrowave `
+            -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_INSTALL_PREFIX="$Env:PYROWAVE_PREFIX" `
+            -DPYROWAVE_DEVEL=OFF `
+            -DPYROWAVE_UTILS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/pyrowave --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build/pyrowave --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path "$Env:PYROWAVE_PREFIX/share/licenses/pyrowave" | Out-Null
+          Copy-Item deps/PyroWave/LICENSE "$Env:PYROWAVE_PREFIX/share/licenses/pyrowave/LICENSE"
+
+      - name: Build Windows x64 packages
+        shell: cmd
+        run: |
+          set "PATH=%QT_ROOT_DIR%\bin;%PATH%"
+          call scripts\build-arch.bat Release
+          if errorlevel 1 exit /b 1
+          call scripts\generate-bundle.bat Release
+          if errorlevel 1 exit /b 1
+
+      - name: Verify and collect Windows assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "build/installer-release/PyrolightSetup-x64-$Env:CI_VERSION.exe"
+          $portable = "build/installer-x64-release/PyrolightPortable-x64-$Env:CI_VERSION.zip"
+          $runtime = Get-ChildItem "build/deploy-x64-release" -Filter "*pyrowave-shared*.dll"
+          if (!(Test-Path $installer -PathType Leaf) -or (Get-Item $installer).Length -eq 0) {
+            $candidates = Get-ChildItem build -Recurse -File -Filter "*.exe" |
+              Select-Object -ExpandProperty FullName
+            throw "Expected installer was not produced: $installer. EXE candidates: $($candidates -join ', ')"
+          }
+          if (!(Test-Path $portable -PathType Leaf) -or (Get-Item $portable).Length -eq 0) {
+            throw "Expected portable archive was not produced: $portable"
+          }
+          if (!$runtime) {
+            throw "The deployed Windows build does not contain the PyroWave runtime DLL."
+          }
+          $portableListing = 7z l $portable | Out-String
+          if ($LASTEXITCODE -ne 0 -or
+              $portableListing -notmatch 'pyrowave-shared.*\.dll' -or
+              $portableListing -notmatch 'PyroWave-LICENSE\.txt') {
+            throw "The portable archive is missing PyroWave or its license."
+          }
+          New-Item -ItemType Directory -Path windows-assets | Out-Null
+          Move-Item $installer "windows-assets/pyrolight-$Env:CI_VERSION-windows-x64-installer.exe"
+          Move-Item $portable "windows-assets/pyrolight-$Env:CI_VERSION-windows-x64-portable.zip"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        with:
+          name: pyrolight-${{ env.CI_VERSION }}-windows-x64
+          path: windows-assets/*
+          if-no-files-found: error

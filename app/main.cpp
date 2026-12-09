@@ -6,8 +6,8 @@
 #include <QQuickStyle>
 #include <QMutex>
 #include <QtDebug>
+#include <QNetworkProxy>
 #include <QNetworkProxyFactory>
-#include <QPalette>
 #include <QFont>
 #include <QCursor>
 #include <QElapsedTimer>
@@ -16,8 +16,22 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <QAtomicInt>
+#include <QTextStream>
+#include <QThreadPool>
+#include <QRunnable>
+#include <QTime>
+#include <QDateTime>
+#include <QDir>
+#include <QSettings>
+#include <QSurfaceFormat>
+#include <QUrl>
+
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifdef Q_OS_UNIX
+#include <errno.h>
 #include <sys/socket.h>
 #include <signal.h>
 #endif
@@ -87,6 +101,7 @@ static QMutex s_SyncLoggerMutex;
 static bool s_SuppressVerboseOutput;
 static QRegularExpression k_RikeyRegex("&rikey=\\w+");
 static QRegularExpression k_RikeyIdRegex("&rikeyid=[\\d-]+");
+static QRegularExpression k_ClientCertRegex("&clientcert=\\w+");
 #ifdef LOG_TO_FILE
 // Max log file size of 10 MB
 static const uint64_t k_MaxLogSizeBytes = 10 * 1024 * 1024;
@@ -135,9 +150,13 @@ void logToLoggerStream(QString& message)
     }
 #endif
 
-    // Strip session encryption keys and IVs from the logs
+    // Strip session encryption keys, IVs, and client certificate from the logs
+    //
+    // NB: The client certificate is redacted for log line length reasons, since
+    // certificates (especially PQC ones) can be particularly massive.
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
+    message.replace(k_ClientCertRegex, "&clientcert=REDACTED");
 
 #ifdef LOG_TO_FILE
     auto oldLogSize = s_LogBytesWritten.fetchAndAddRelaxed(message.size());
@@ -248,7 +267,7 @@ void qtLogToDiskHandler(QtMsgType type, const QMessageLogContext&, const QString
 void ffmpegLogToDiskHandler(void* ptr, int level, const char* fmt, va_list vl)
 {
     char lineBuffer[1024];
-    static int printPrefix = 1;
+    thread_local int printPrefix = 1;
 
     if ((level & 0xFF) > av_log_get_level()) {
         return;
@@ -388,8 +407,12 @@ int SDLCALL signalHandlerThread(void* data)
                     _Exit(1);
                 }
 
-                // If we're not streaming, we'll close the whole app
-                QCoreApplication::instance()->quit();
+                // If we're not streaming, we'll close the whole app on the main thread
+                if (QCoreApplication* app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(app, []() {
+                        QCoreApplication::quit();
+                    }, Qt::QueuedConnection);
+                }
                 requestedQuit = true;
             }
             break;
@@ -946,11 +969,9 @@ int main(int argc, char *argv[])
 
     // After the QGuiApplication is created, the platform stuff will be initialized
     // and we can set the SDL video driver to match Qt.
+    // libva has supported DRI3 on XWayland for years, so XWayland gets no
+    // hardware decoding warning (upstream d0ce1585).
     DisplayBackend::Kind displayBackend = DisplayBackend::current();
-    if (displayBackend == DisplayBackend::Kind::XWayland) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Detected XWayland. This will probably break hardware decoding! Try running with QT_QPA_PLATFORM=wayland or switch to X11.");
-    }
     const char* sdlVideoDriver = DisplayBackend::sdlVideoDriver(displayBackend);
 #ifdef STEAM_LINK
     // Only force KMSDRM for Qt platform plugins that directly draw to the

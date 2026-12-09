@@ -20,7 +20,7 @@ extern "C" int SDL_GameControllerGetTouchpadFinger(SDL_GameController*, int, int
                                                  float*, float*, float*)
 { *down = touchHeld ? SDL_PRESSED : SDL_RELEASED; return 0; }
 extern "C" {
-int LiSendMultiControllerEvent(short slot, short mask, int buttons, unsigned char lt, unsigned char rt,
+int LiSendMultiControllerEvent(uint8_t slot, uint16_t mask, int buttons, unsigned char lt, unsigned char rt,
                                short lx, short ly, short rx, short ry)
 { packets.push_back({slot, mask, buttons, lt, rt, lx, ly, rx, ry}); return 0; }
 int LiSendMouseMoveEvent(short, short) { ++mouseMoves; return 0; }
@@ -117,8 +117,13 @@ public:
             assert(packets.back().buttons == A_FLAG && packets.back().mask == mask);
             const uint64_t before = input.m_GamescopeFocus->snapshot();
             setOwnership(false);
-            setOwnership(true);
             Uint32 start = SDL_GetTicks();
+            while (input.m_GamescopeFocus->snapshot() & GamescopeInputFocus::Allowed) {
+                assert(SDL_GetTicks() - start < 3000);
+                SDL_Delay(1);
+            }
+            setOwnership(true);
+            start = SDL_GetTicks();
             // Leave the session unprocessed until a full open/close has occurred.
             while ((input.m_GamescopeFocus->snapshot() >> GamescopeInputFocus::GenerationShift) ==
                        (before >> GamescopeInputFocus::GenerationShift) ||
