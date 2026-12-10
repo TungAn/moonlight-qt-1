@@ -33,6 +33,11 @@ Each user supplies their own plugin build and their own Lossless Scaling copy.
 The settings belong to the streaming profile. They are read when the renderer
 is created, so they apply from the next stream.
 
+The performance overlay (Ctrl+Alt+Shift+S) shows a
+`Frame generation Nx` line with the presented and generated frame rates, or
+says why frame generation is unavailable or stopped. When a renderer closes,
+the log records how many frames were presented and generated.
+
 ## Design
 
 `PlVkFrameGenerator` (`plvkframegen.*`) runs on the renderer thread:
@@ -77,7 +82,8 @@ the context and disables frame generation until the renderer is recreated.
 - Build the Windows target and check that a stream with frame generation off
   behaves as before.
 - With the plugin installed, check the log for `Frame generation enabled` and
-  `Frame generation context`, then compare a 60 FPS stream at 2x on a 120 Hz or
+  `Frame generation context`, check that the overlay's presented rate is the
+  stream rate times the multiplier, then compare a 60 FPS stream at 2x on a 120 Hz or
   faster display with frame generation off.
 - Toggle HDR and resize the window during a stream; the context is recreated
   for the new size or format.
