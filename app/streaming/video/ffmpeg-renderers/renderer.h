@@ -353,6 +353,12 @@ public:
         return true;
     }
 
+    // Append renderer-specific lines to the performance overlay. Called about
+    // once a second from the decoder thread; returns the characters written.
+    virtual int formatOverlayStats(char*, int) {
+        return 0;
+    }
+
     virtual void prepareToRender() {
         // Allow renderers to perform any final preparations for
         // rendering after they have been selected to render. Such

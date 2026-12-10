@@ -2181,6 +2181,10 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
                 const int used = (int)strlen(overlayText);
                 m_Pacer->formatVrrStats(overlayText + used, overlayLength - used);
             }
+            if (m_FrontendRenderer != nullptr) {
+                const int used = (int)strlen(overlayText);
+                m_FrontendRenderer->formatOverlayStats(overlayText + used, overlayLength - used);
+            }
             Session::get()->getOverlayManager().setOverlayTextUpdated(Overlay::OverlayDebug);
         }
 

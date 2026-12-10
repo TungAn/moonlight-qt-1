@@ -190,6 +190,12 @@ PlVkRenderer::~PlVkRenderer()
     if (m_Vulkan != nullptr) {
 #ifdef Q_OS_WIN32
         // Frame generation textures and queue work belong to this device
+        if (m_FrameGenState != FgNotRequested) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Frame generation summary: %llu frames presented, %llu of them generated",
+                        (unsigned long long)m_FrameGenPresented.load(),
+                        (unsigned long long)m_FrameGenGenerated.load());
+        }
         m_FrameGen.reset();
 #endif
 
@@ -848,6 +854,7 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     // Frame generation is optional: any reason it cannot run is logged and
     // the stream renders normally.
     if (params->frameGen.multiplier >= 2 && !params->testOnly && !m_SurfacelessProbe) {
+        m_FrameGenMultiplier = params->frameGen.multiplier;
         if (m_VrrEnabled) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                         "Frame generation is not used with VRR presentation or fixed-refresh pacing");
@@ -855,6 +862,7 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
         else {
             m_FrameGen = PlVkFrameGenerator::create(m_Vulkan, params->frameGen);
         }
+        m_FrameGenState = m_FrameGen ? FgActive : FgUnavailable;
     }
 #endif
 
@@ -1504,6 +1512,7 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "Frame generation failed; rendering without it for the rest of this stream");
         m_FrameGen.reset();
+        m_FrameGenState = FgFailed;
         return false;
     }
 
@@ -1543,6 +1552,11 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
 
         // As in renderPlaceboFrame(), Windows swaps buffers after submitting
         pl_swapchain_swap_buffers(m_Swapchain);
+
+        m_FrameGenPresented++;
+        if (i < output.generatedCount) {
+            m_FrameGenGenerated++;
+        }
     }
     return true;
 }
@@ -1608,6 +1622,53 @@ Vrr::IFramePresenter* PlVkRenderer::getVrrPresenter(Vrr::PresentProtection* prot
         *reason = Vrr::FallbackReason::NoFallback;
     }
     return this;
+}
+
+int PlVkRenderer::formatOverlayStats(char* output, int length)
+{
+#ifdef Q_OS_WIN32
+    const int state = m_FrameGenState.load();
+    if (state == FgNotRequested || length <= 0) {
+        return 0;
+    }
+
+    // Rates over the time since the previous overlay update
+    const uint64_t now = LiGetMicroseconds();
+    const uint64_t presented = m_FrameGenPresented.load();
+    const uint64_t generated = m_FrameGenGenerated.load();
+    double presentedFps = 0;
+    double generatedFps = 0;
+    if (m_FrameGenStatsUs != 0 && now > m_FrameGenStatsUs) {
+        const double seconds = (now - m_FrameGenStatsUs) / 1000000.0;
+        presentedFps = (presented - m_FrameGenStatsPresented) / seconds;
+        generatedFps = (generated - m_FrameGenStatsGenerated) / seconds;
+    }
+    m_FrameGenStatsUs = now;
+    m_FrameGenStatsPresented = presented;
+    m_FrameGenStatsGenerated = generated;
+
+    int written;
+    switch (state) {
+    case FgActive:
+        written = SDL_snprintf(output, length,
+                               "Frame generation %dx: %.2f FPS presented (%.2f generated)\n",
+                               m_FrameGenMultiplier, presentedFps, generatedFps);
+        break;
+    case FgUnavailable:
+        written = SDL_snprintf(output, length,
+                               "Frame generation %dx: unavailable (see the log)\n", m_FrameGenMultiplier);
+        break;
+    default:
+        written = SDL_snprintf(output, length,
+                               "Frame generation %dx: stopped after an error (see the log)\n", m_FrameGenMultiplier);
+        break;
+    }
+    return SDL_clamp(written, 0, length - 1);
+#else
+    Q_UNUSED(output);
+    Q_UNUSED(length);
+    return 0;
+#endif
 }
 
 const char* PlVkRenderer::getVrrPresentModeName()

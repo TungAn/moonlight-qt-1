@@ -81,6 +81,7 @@ public:
     Vrr::IFramePresenter* getVrrPresenter(Vrr::PresentProtection* protection,
                                           Vrr::FallbackReason* reason) override;
     const char* getVrrPresentModeName() override;
+    int formatOverlayStats(char* output, int length) override;
     bool restoreSynchronizedPresentation() override;
     Vrr::PrepareResult vrrPrepare(void* payload, bool latched) override;
     Vrr::PresentResult vrrPresent(bool latched) override;
@@ -193,6 +194,18 @@ private:
     std::unique_ptr<PlVkFrameGenerator> m_FrameGen;
     uint64_t m_FrameGenLastSourceUs = 0;
     double m_FrameGenIntervalUs = 0;
+
+    // Frame generation status and counters for the performance overlay,
+    // written by the render thread and read by the decoder thread
+    enum FrameGenState { FgNotRequested, FgActive, FgUnavailable, FgFailed };
+    std::atomic<int> m_FrameGenState { FgNotRequested };
+    int m_FrameGenMultiplier = 1;
+    std::atomic<uint64_t> m_FrameGenPresented { 0 };
+    std::atomic<uint64_t> m_FrameGenGenerated { 0 };
+    // Previous overlay sample, used only by the decoder thread
+    uint64_t m_FrameGenStatsUs = 0;
+    uint64_t m_FrameGenStatsPresented = 0;
+    uint64_t m_FrameGenStatsGenerated = 0;
 #endif
 
     // VRR presentation state, used only by the pacing worker thread.
