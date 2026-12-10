@@ -338,6 +338,8 @@ bool PlVkFrameGenerator::initialize(pl_vulkan vulkan, const FRAMEGEN_PARAMETERS&
         return false;
     }
 
+    m_TimingThread = std::thread(&PlVkFrameGenerator::timingLoop, this);
+
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "Frame generation enabled: %dx, flow scale %.2f%s",
                 m_Multiplier, m_FlowScale, m_PerformanceMode ? ", performance mode" : "");
@@ -394,6 +396,15 @@ PlVkFrameGenerator::~PlVkFrameGenerator()
 
     destroyContext();
 
+    if (m_TimingThread.joinable()) {
+        {
+            std::lock_guard<std::mutex> lock(m_TimingLock);
+            m_TimingStop = true;
+        }
+        m_TimingCv.notify_all();
+        m_TimingThread.join();
+    }
+
     if (m_CommandPool != VK_NULL_HANDLE) {
         fn_vkDestroyCommandPool(m_Vulkan->device, m_CommandPool, nullptr);
     }
@@ -431,6 +442,80 @@ void PlVkFrameGenerator::abortIteration()
     }
 }
 
+bool PlVkFrameGenerator::waitSemaphore(VkSemaphore semaphore, uint64_t value, uint64_t timeoutNs)
+{
+    VkSemaphoreWaitInfo waitInfo = {};
+    waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+    waitInfo.semaphoreCount = 1;
+    waitInfo.pSemaphores = &semaphore;
+    waitInfo.pValues = &value;
+    return fn_vkWaitSemaphores(m_Vulkan->device, &waitInfo, timeoutNs) == VK_SUCCESS;
+}
+
+void PlVkFrameGenerator::timingLoop()
+{
+    std::unique_lock<std::mutex> lock(m_TimingLock);
+    for (;;) {
+        m_TimingCv.wait(lock, [this] { return m_TimingStop || !m_TimingQueue.empty(); });
+        if (m_TimingStop) {
+            return;
+        }
+
+        // Only time a frame when the thread is caught up, so each wait starts
+        // before the signal it times
+        const bool caughtUp = m_TimingQueue.size() == 1;
+        const TimingSample sample = m_TimingQueue.front();
+        m_TimingQueue.pop_front();
+        if (!caughtUp) {
+            continue;
+        }
+
+        // m_Sync and m_Local stay valid while busy: drainTiming() waits for it
+        m_TimingBusy = true;
+        const VkSemaphore sync = m_Sync;
+        const VkSemaphore local = m_Local;
+        lock.unlock();
+
+        const uint64_t timeoutNs = 500000000ULL;
+        uint64_t times[4] = {};
+        bool ok = waitSemaphore(local, sample.realRendered, timeoutNs);
+        times[0] = LiGetMicroseconds();
+        ok = ok && waitSemaphore(sync, sample.sourceReady, timeoutNs);
+        times[1] = LiGetMicroseconds();
+        ok = ok && waitSemaphore(sync, sample.lastReady, timeoutNs);
+        times[2] = LiGetMicroseconds();
+        ok = ok && waitSemaphore(local, sample.lastCopied, timeoutNs);
+        times[3] = LiGetMicroseconds();
+        if (ok) {
+            m_TimingCopyInUs += times[1] - times[0];
+            m_TimingGenerateUs += times[2] - times[1];
+            m_TimingCopyOutUs += times[3] - times[2];
+            m_TimingSamples++;
+        }
+
+        lock.lock();
+        m_TimingBusy = false;
+        m_TimingCv.notify_all();
+    }
+}
+
+void PlVkFrameGenerator::drainTiming()
+{
+    std::unique_lock<std::mutex> lock(m_TimingLock);
+    m_TimingQueue.clear();
+    m_TimingCv.wait(lock, [this] { return !m_TimingBusy; });
+}
+
+PlVkFrameGenerator::GpuTiming PlVkFrameGenerator::gpuTiming() const
+{
+    GpuTiming timing;
+    timing.samples = m_TimingSamples.load();
+    timing.copyInUs = m_TimingCopyInUs.load();
+    timing.generateUs = m_TimingGenerateUs.load();
+    timing.copyOutUs = m_TimingCopyOutUs.load();
+    return timing;
+}
+
 void PlVkFrameGenerator::destroyContext()
 {
     // Our copies wait on the plugin and the plugin waits on our copies:
@@ -438,6 +523,7 @@ void PlVkFrameGenerator::destroyContext()
     if (!waitLocal(m_LocalValue)) {
         abortIteration();
     }
+    drainTiming();
 
     if (m_Context != nullptr) {
         m_Api->destroyContext(m_Context);
@@ -831,6 +917,7 @@ bool PlVkFrameGenerator::process(pl_renderer renderer, const pl_frame& source, O
         const uint64_t waitValues[] = { realHeld, m_LastReadyValue };
         const uint32_t waitCount = m_LastReadyValue != 0 ? 2 : 1;
         const uint64_t sourceReady = ++m_SyncValue;
+        m_LastSourceReady = sourceReady;
         const uint64_t copied = ++m_LocalValue;
         const VkSemaphore signalList[] = { m_Sync, m_Local };
         const uint64_t signalValues[] = { sourceReady, copied };
@@ -912,6 +999,12 @@ bool PlVkFrameGenerator::process(pl_renderer renderer, const pl_frame& source, O
 
         output.generated[k] = m_Generated[k];
     }
+
+    {
+        std::lock_guard<std::mutex> lock(m_TimingLock);
+        m_TimingQueue.push_back({ realHeld, m_LastSourceReady, m_LastReadyValue, m_LocalValue });
+    }
+    m_TimingCv.notify_one();
 
     output.generatedCount = total;
     output.real = m_Real;

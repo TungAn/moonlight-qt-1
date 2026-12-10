@@ -193,11 +193,15 @@ PlVkRenderer::~PlVkRenderer()
         if (m_FrameGenState != FgNotRequested) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "Frame generation summary: %llu frames presented, %llu of them generated; "
-                        "average %.2f ms generating and %.2f ms per source frame",
+                        "average %.2f ms generating and %.2f ms per source frame; "
+                        "GPU %.2f ms copy in, %.2f ms lsfg, %.2f ms copy out",
                         (unsigned long long)m_FrameGenPresented.load(),
                         (unsigned long long)m_FrameGenGenerated.load(),
                         m_FrameGenSourceFrames ? m_FrameGenProcessUs / 1000.0 / m_FrameGenSourceFrames : 0.0,
-                        m_FrameGenSourceFrames ? m_FrameGenTotalUs / 1000.0 / m_FrameGenSourceFrames : 0.0);
+                        m_FrameGenSourceFrames ? m_FrameGenTotalUs / 1000.0 / m_FrameGenSourceFrames : 0.0,
+                        m_FrameGenGpuSamples ? m_FrameGenGpuCopyInUs / 1000.0 / m_FrameGenGpuSamples : 0.0,
+                        m_FrameGenGpuSamples ? m_FrameGenGpuGenerateUs / 1000.0 / m_FrameGenGpuSamples : 0.0,
+                        m_FrameGenGpuSamples ? m_FrameGenGpuCopyOutUs / 1000.0 / m_FrameGenGpuSamples : 0.0);
         }
         m_FrameGen.reset();
 #endif
@@ -1531,6 +1535,13 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
     const uint64_t processedUs = LiGetMicroseconds();
     m_FrameGenProcessUs += processedUs - arrivalUs;
     m_FrameGenSourceFrames++;
+    {
+        const PlVkFrameGenerator::GpuTiming gpu = m_FrameGen->gpuTiming();
+        m_FrameGenGpuSamples = gpu.samples;
+        m_FrameGenGpuCopyInUs = gpu.copyInUs;
+        m_FrameGenGpuGenerateUs = gpu.generateUs;
+        m_FrameGenGpuCopyOutUs = gpu.copyOutUs;
+    }
 
     const int count = output.generatedCount + 1;
     const double stepUs = m_FrameGenIntervalUs / count;
@@ -1659,10 +1670,17 @@ int PlVkRenderer::formatOverlayStats(char* output, int length)
     const uint64_t sourceFrames = m_FrameGenSourceFrames.load();
     const uint64_t processUs = m_FrameGenProcessUs.load();
     const uint64_t totalUs = m_FrameGenTotalUs.load();
+    const uint64_t gpuSamples = m_FrameGenGpuSamples.load();
+    const uint64_t gpuCopyInUs = m_FrameGenGpuCopyInUs.load();
+    const uint64_t gpuGenerateUs = m_FrameGenGpuGenerateUs.load();
+    const uint64_t gpuCopyOutUs = m_FrameGenGpuCopyOutUs.load();
     double presentedFps = 0;
     double generatedFps = 0;
     double processMs = 0;
     double totalMs = 0;
+    double gpuCopyInMs = 0;
+    double gpuGenerateMs = 0;
+    double gpuCopyOutMs = 0;
     if (m_FrameGenStatsUs != 0 && now > m_FrameGenStatsUs) {
         const double seconds = (now - m_FrameGenStatsUs) / 1000000.0;
         presentedFps = (presented - m_FrameGenStatsPresented) / seconds;
@@ -1673,20 +1691,32 @@ int PlVkRenderer::formatOverlayStats(char* output, int length)
         processMs = (processUs - m_FrameGenStatsProcessUs) / frames / 1000.0;
         totalMs = (totalUs - m_FrameGenStatsTotalUs) / frames / 1000.0;
     }
+    if (gpuSamples > m_FrameGenStatsGpuSamples) {
+        const double samples = (double)(gpuSamples - m_FrameGenStatsGpuSamples);
+        gpuCopyInMs = (gpuCopyInUs - m_FrameGenStatsGpuCopyInUs) / samples / 1000.0;
+        gpuGenerateMs = (gpuGenerateUs - m_FrameGenStatsGpuGenerateUs) / samples / 1000.0;
+        gpuCopyOutMs = (gpuCopyOutUs - m_FrameGenStatsGpuCopyOutUs) / samples / 1000.0;
+    }
     m_FrameGenStatsUs = now;
     m_FrameGenStatsPresented = presented;
     m_FrameGenStatsGenerated = generated;
     m_FrameGenStatsSourceFrames = sourceFrames;
     m_FrameGenStatsProcessUs = processUs;
     m_FrameGenStatsTotalUs = totalUs;
+    m_FrameGenStatsGpuSamples = gpuSamples;
+    m_FrameGenStatsGpuCopyInUs = gpuCopyInUs;
+    m_FrameGenStatsGpuGenerateUs = gpuGenerateUs;
+    m_FrameGenStatsGpuCopyOutUs = gpuCopyOutUs;
 
     int written;
     switch (state) {
     case FgActive:
         written = SDL_snprintf(output, length,
                                "Frame generation %dx: %.2f FPS presented (%.2f generated)\n"
-                               "Frame generation time: %.2f ms generating, %.2f ms per source frame\n",
-                               m_FrameGenMultiplier, presentedFps, generatedFps, processMs, totalMs);
+                               "Frame generation time: %.2f ms per source frame (CPU %.2f ms)\n"
+                               "Frame generation GPU: %.2f ms copy in, %.2f ms lsfg, %.2f ms copy out\n",
+                               m_FrameGenMultiplier, presentedFps, generatedFps, totalMs, processMs,
+                               gpuCopyInMs, gpuGenerateMs, gpuCopyOutMs);
         break;
     case FgUnavailable:
         written = SDL_snprintf(output, length,

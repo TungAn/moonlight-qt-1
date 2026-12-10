@@ -207,6 +207,11 @@ private:
     std::atomic<uint64_t> m_FrameGenSourceFrames { 0 };
     std::atomic<uint64_t> m_FrameGenProcessUs { 0 };
     std::atomic<uint64_t> m_FrameGenTotalUs { 0 };
+    // GPU timeline totals copied from the generator by the render thread
+    std::atomic<uint64_t> m_FrameGenGpuSamples { 0 };
+    std::atomic<uint64_t> m_FrameGenGpuCopyInUs { 0 };
+    std::atomic<uint64_t> m_FrameGenGpuGenerateUs { 0 };
+    std::atomic<uint64_t> m_FrameGenGpuCopyOutUs { 0 };
     // Previous overlay sample, used only by the decoder thread
     uint64_t m_FrameGenStatsUs = 0;
     uint64_t m_FrameGenStatsPresented = 0;
@@ -214,6 +219,10 @@ private:
     uint64_t m_FrameGenStatsSourceFrames = 0;
     uint64_t m_FrameGenStatsProcessUs = 0;
     uint64_t m_FrameGenStatsTotalUs = 0;
+    uint64_t m_FrameGenStatsGpuSamples = 0;
+    uint64_t m_FrameGenStatsGpuCopyInUs = 0;
+    uint64_t m_FrameGenStatsGpuGenerateUs = 0;
+    uint64_t m_FrameGenStatsGpuCopyOutUs = 0;
 #endif
 
     // VRR presentation state, used only by the pacing worker thread.

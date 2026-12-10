@@ -26,7 +26,12 @@
 #include <windows.h>
 #include <vulkan/vulkan_win32.h>
 
+#include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 class PlVkFrameGenerator {
@@ -43,6 +48,18 @@ public:
     ~PlVkFrameGenerator();
 
     int multiplier() const { return m_Multiplier; }
+
+    // GPU timeline of completed frames, measured on a background thread from
+    // the semaphore signals: libplacebo's render of the source frame, the copy
+    // into the plugin's source image, generation by the plugin, and the copy of
+    // the last generated frame out of it. Totals in microseconds.
+    struct GpuTiming {
+        uint64_t samples = 0;
+        uint64_t copyInUs = 0;
+        uint64_t generateUs = 0;
+        uint64_t copyOutUs = 0;
+    };
+    GpuTiming gpuTiming() const;
 
     struct Output {
         // Generated frames in display order, followed by the source frame.
@@ -76,6 +93,9 @@ private:
     VkCommandBuffer nextCommandBuffer();
     bool waitLocal(uint64_t value);
     void abortIteration();
+    void timingLoop();
+    void drainTiming();
+    bool waitSemaphore(VkSemaphore semaphore, uint64_t value, uint64_t timeoutNs);
 
     const PyroFgApi* m_Api = nullptr;
     PyroFgInstance* m_Instance = nullptr;
@@ -101,6 +121,7 @@ private:
     VkSemaphore m_Sync = VK_NULL_HANDLE;
     uint64_t m_SyncValue = 0;
     uint64_t m_LastReadyValue = 0;
+    uint64_t m_LastSourceReady = 0;
     uint64_t m_Iteration = 0;
 
     // Renderer-owned textures
@@ -117,6 +138,24 @@ private:
     VkCommandBuffer m_CommandBuffers[k_CommandBufferCount] = {};
     uint64_t m_CommandBufferValues[k_CommandBufferCount] = {};
     int m_NextCommandBuffer = 0;
+
+    // GPU timing thread
+    struct TimingSample {
+        uint64_t realRendered;   // m_Local
+        uint64_t sourceReady;    // m_Sync
+        uint64_t lastReady;      // m_Sync
+        uint64_t lastCopied;     // m_Local
+    };
+    std::thread m_TimingThread;
+    std::mutex m_TimingLock;
+    std::condition_variable m_TimingCv;
+    std::deque<TimingSample> m_TimingQueue;
+    bool m_TimingStop = false;
+    bool m_TimingBusy = false;
+    std::atomic<uint64_t> m_TimingSamples { 0 };
+    std::atomic<uint64_t> m_TimingCopyInUs { 0 };
+    std::atomic<uint64_t> m_TimingGenerateUs { 0 };
+    std::atomic<uint64_t> m_TimingCopyOutUs { 0 };
 
     // Vulkan functions
     PFN_vkGetPhysicalDeviceMemoryProperties fn_vkGetPhysicalDeviceMemoryProperties = nullptr;
