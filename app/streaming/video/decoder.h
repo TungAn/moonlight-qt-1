@@ -57,6 +57,15 @@ typedef struct _VRR_PARAMETERS {
     bool fixedRefreshFramePacing;
 } VRR_PARAMETERS;
 
+// Frame generation requested for this decoder. Only the Windows Vulkan
+// renderer implements it, through an optional plugin; a multiplier below 2
+// disables it.
+typedef struct _FRAMEGEN_PARAMETERS {
+    int multiplier;
+    float flowScale;
+    bool performanceMode;
+} FRAMEGEN_PARAMETERS;
+
 typedef struct _DECODER_PARAMETERS {
     SDL_Window* window;
     StreamingPreferences::VideoDecoderSelection vds;
@@ -70,6 +79,7 @@ typedef struct _DECODER_PARAMETERS {
     bool enableFramePacing;
     bool testOnly;
     VRR_PARAMETERS vrr;
+    FRAMEGEN_PARAMETERS frameGen;
 } DECODER_PARAMETERS, *PDECODER_PARAMETERS;
 
 #define WINDOW_STATE_CHANGE_SIZE 0x01

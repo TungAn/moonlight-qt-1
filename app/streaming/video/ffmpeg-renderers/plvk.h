@@ -11,6 +11,10 @@
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
 
+#ifdef Q_OS_WIN32
+#include "plvkframegen.h"
+#endif
+
 #include <memory>
 
 #ifdef HAVE_VULKAN_TIMING
@@ -119,6 +123,14 @@ private:
     void chooseVrrPresentMode();
     bool applyColorspaceHint(const pl_color_space& color);
 
+#ifdef Q_OS_WIN32
+    // Present generated frames and the source frame, paced across the stream
+    // frame interval. Returns false (with the pending swapchain frame still
+    // pending) if frame generation failed and the normal path must render.
+    bool renderGeneratedFrames(pl_frame& mappedFrame);
+    void waitUntilUs(uint64_t targetUs);
+#endif
+
     bool createSwapchain(int depth);
     bool createOverlay(pl_overlay* overlay, SDL_Surface* surface);
     bool mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFrame);
@@ -175,6 +187,13 @@ private:
     bool m_HasPendingSwapchainFrame = false;
 
     int m_VideoFormat = 0;
+
+#ifdef Q_OS_WIN32
+    // Frame generation state, used only by the render thread
+    std::unique_ptr<PlVkFrameGenerator> m_FrameGen;
+    uint64_t m_FrameGenLastSourceUs = 0;
+    double m_FrameGenIntervalUs = 0;
+#endif
 
     // VRR presentation state, used only by the pacing worker thread.
     bool m_VrrEnabled = false;

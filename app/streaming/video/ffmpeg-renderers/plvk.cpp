@@ -19,6 +19,7 @@ extern "C" {
 #include <libavutil/hwcontext_vulkan.h>
 }
 
+#include <algorithm>
 #include <set>
 #include <string.h>
 #include <vector>
@@ -187,6 +188,11 @@ PlVkRenderer::~PlVkRenderer()
 #endif
 
     if (m_Vulkan != nullptr) {
+#ifdef Q_OS_WIN32
+        // Frame generation textures and queue work belong to this device
+        m_FrameGen.reset();
+#endif
+
 #ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
         pl_tex_destroy(m_Vulkan->gpu, &m_EmptyOverlay.tex);
 #endif
@@ -407,15 +413,35 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     vkParams.surface = m_VkSurface;
     vkParams.device = device;
 
+    // FFmpeg allocates its optional extension list; other lists are ours
+    const char* const* ffmpegOptExtensions = nullptr;
     if (m_HwDeviceType == AV_HWDEVICE_TYPE_VULKAN) {
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
         vkParams.opt_extensions = av_vk_get_optional_device_extensions(&vkParams.num_opt_extensions);
+        ffmpegOptExtensions = vkParams.opt_extensions;
 #else
         vkParams.opt_extensions = k_OptionalDeviceExtensions;
         vkParams.num_opt_extensions = SDL_arraysize(k_OptionalDeviceExtensions);
 #endif
         vkParams.extra_queues = VK_QUEUE_FLAG_BITS_MAX_ENUM;
     }
+
+#ifdef Q_OS_WIN32
+    // Frame generation imports the plugin's images and semaphore as Win32 handles
+    std::vector<const char*> frameGenOptExtensions;
+    if (decoderParams->frameGen.multiplier >= 2) {
+        frameGenOptExtensions.assign(vkParams.opt_extensions,
+                                     vkParams.opt_extensions + vkParams.num_opt_extensions);
+        for (const char* extension : PlVkFrameGenerator::requiredDeviceExtensions()) {
+            if (std::none_of(frameGenOptExtensions.cbegin(), frameGenOptExtensions.cend(),
+                             [extension](const char* e) { return strcmp(e, extension) == 0; })) {
+                frameGenOptExtensions.push_back(extension);
+            }
+        }
+        vkParams.opt_extensions = frameGenOptExtensions.data();
+        vkParams.num_opt_extensions = (int)frameGenOptExtensions.size();
+    }
+#endif
 
     VkPhysicalDeviceVulkan13Features pyro13 {};
     VkPhysicalDeviceVulkan12Features pyro12 {};
@@ -445,7 +471,12 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     // PyroWave borrows libplacebo's graphics queue with vkGetDeviceQueue, which
     // cannot return a queue created internally synchronized, so PyroWave streams
     // keep externally synchronized queues (libplacebo's lock callbacks).
+    // Frame generation borrows the same queue and does the same while FFmpeg
+    // still offers the lock callbacks.
     if (!(decoderParams->videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) &&
+#if LIBAVUTIL_VERSION_MAJOR < 62
+            decoderParams->frameGen.multiplier < 2 &&
+#endif
             isExtensionSupportedByPhysicalDevice(device, "VK_KHR_internally_synchronized_queues")) {
         bool internallySynchronizedQueues;
         if (!Utils::getEnvironmentVariableOverride("PLVK_INT_SYNC_QUEUES", &internallySynchronizedQueues)) {
@@ -476,10 +507,6 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     }
 #endif
 
-#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
-    // FFmpeg allocated the optional extension list.
-    void* avOptExtensions = (void*)vkParams.opt_extensions;
-#endif
 #ifdef HAVE_VULKAN_TIMING
     std::vector<const char*> optExtensions;
     if (wantsDisplayTiming(decoderParams)) {
@@ -500,7 +527,7 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
     }
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
-    av_free(avOptExtensions);
+    av_free((void*)ffmpegOptExtensions);
 #endif
 
     if (m_Vulkan == nullptr) {
@@ -814,6 +841,20 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
         wideColorspace.primaries = PL_COLOR_PRIM_BT_709;
         wideColorspace.transfer = PL_COLOR_TRC_SCRGB;
         pl_swapchain_colorspace_hint(m_Swapchain, &wideColorspace);
+    }
+#endif
+
+#ifdef Q_OS_WIN32
+    // Frame generation is optional: any reason it cannot run is logged and
+    // the stream renders normally.
+    if (params->frameGen.multiplier >= 2 && !params->testOnly && !m_SurfacelessProbe) {
+        if (m_VrrEnabled) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Frame generation is not used with VRR presentation or fixed-refresh pacing");
+        }
+        else {
+            m_FrameGen = PlVkFrameGenerator::create(m_Vulkan, params->frameGen);
+        }
     }
 #endif
 
@@ -1348,6 +1389,13 @@ void PlVkRenderer::renderPlaceboFrame(pl_frame& mappedFrame)
     if (!m_HasPendingSwapchainFrame) return;
 
     applyColorspaceHint(mappedFrame.color);
+
+#ifdef Q_OS_WIN32
+    if (m_FrameGen && renderGeneratedFrames(mappedFrame)) {
+        return;
+    }
+#endif
+
     pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
 
 #ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
@@ -1398,6 +1446,107 @@ void PlVkRenderer::renderPlaceboFrame(pl_frame& mappedFrame)
     pl_swapchain_swap_buffers(m_Swapchain);
 #endif
 }
+
+#ifdef Q_OS_WIN32
+void PlVkRenderer::waitUntilUs(uint64_t targetUs)
+{
+    uint64_t now = LiGetMicroseconds();
+    if (now >= targetUs) {
+        return;
+    }
+
+    // Sleep most of the way, then spin for an accurate present time
+    if (targetUs - now > 2000) {
+        SDL_Delay((Uint32)((targetUs - now - 1500) / 1000));
+    }
+    while (LiGetMicroseconds() < targetUs) {
+        YieldProcessor();
+    }
+}
+
+static pl_frame frameFromRgbTexture(pl_tex tex, const pl_color_space& color)
+{
+    pl_frame frame = {};
+    frame.num_planes = 1;
+    frame.planes[0].texture = tex;
+    frame.planes[0].components = 3;
+    frame.planes[0].component_mapping[0] = PL_CHANNEL_R;
+    frame.planes[0].component_mapping[1] = PL_CHANNEL_G;
+    frame.planes[0].component_mapping[2] = PL_CHANNEL_B;
+    frame.repr = pl_color_repr_rgb;
+    frame.color = color;
+    frame.crop = { 0, 0, (float)tex->params.w, (float)tex->params.h };
+    return frame;
+}
+
+bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
+{
+    // The frames generated from this source frame are shown across the
+    // interval until the next one, evenly spaced and followed by the source
+    // frame itself. This delays the source frame by (N-1)/N of an interval,
+    // which interpolation needs: it shows frames between two real ones.
+    const uint64_t arrivalUs = LiGetMicroseconds();
+    const double nominalUs = 1000000.0 / m_MaxVideoFps;
+    if (m_FrameGenLastSourceUs != 0) {
+        // Track the actual source rate, ignoring stalls and bursts
+        const double measuredUs = (double)(arrivalUs - m_FrameGenLastSourceUs);
+        if (measuredUs > 0.5 * nominalUs && measuredUs < 2.0 * nominalUs) {
+            m_FrameGenIntervalUs = 0.9 * m_FrameGenIntervalUs + 0.1 * measuredUs;
+        }
+    }
+    if (m_FrameGenIntervalUs <= 0) {
+        m_FrameGenIntervalUs = nominalUs;
+    }
+    m_FrameGenLastSourceUs = arrivalUs;
+
+    PlVkFrameGenerator::Output output;
+    if (!m_FrameGen->process(m_Renderer, mappedFrame, output)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Frame generation failed; rendering without it for the rest of this stream");
+        m_FrameGen.reset();
+        return false;
+    }
+
+    const int count = output.generatedCount + 1;
+    const double stepUs = m_FrameGenIntervalUs / count;
+    for (int i = 0; i < count; i++) {
+        if (i > 0) {
+            waitUntilUs(arrivalUs + (uint64_t)(i * stepUs));
+
+            // waitToRender() started the first swapchain frame
+            if (!pl_swapchain_start_frame(m_Swapchain, &m_SwapchainFrame)) {
+                // Occluded or being resized: skip the rest of this interval
+                return true;
+            }
+            m_HasPendingSwapchainFrame = true;
+        }
+
+        pl_frame sourceFrame = frameFromRgbTexture(i < output.generatedCount ? output.generated[i] : output.real,
+                                                   output.color);
+        pl_frame targetFrame;
+        pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
+
+        // NB: Rendering failures must fall through to pl_swapchain_submit_frame()
+        drawFrame(sourceFrame, targetFrame);
+
+        m_HasPendingSwapchainFrame = false;
+        if (!pl_swapchain_submit_frame(m_Swapchain)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "pl_swapchain_submit_frame() failed");
+
+            // Recreate the renderer
+            SDL_Event event;
+            event.type = SDL_RENDER_DEVICE_RESET;
+            SDL_PushEvent(&event);
+            return true;
+        }
+
+        // As in renderPlaceboFrame(), Windows swaps buffers after submitting
+        pl_swapchain_swap_buffers(m_Swapchain);
+    }
+    return true;
+}
+#endif
 
 void PlVkRenderer::chooseVrrPresentMode()
 {

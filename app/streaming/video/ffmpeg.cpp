@@ -1006,6 +1006,14 @@ IFFmpegRenderer* FFmpegVideoDecoder::createHwAccelRenderer(const AVCodecHWConfig
         // DXVA2 appears in the hwaccel list before D3D11VA, so we only check for D3D11VA
         // on the first pass to ensure we prefer D3D11VA over DXVA2.
         case AV_HWDEVICE_TYPE_D3D11VA:
+#ifdef HAVE_LIBPLACEBO_VULKAN
+            // Frame generation is implemented by the Vulkan renderer: let the
+            // Vulkan hwaccel take the first pass. D3D11VA remains the second
+            // pass fallback if Vulkan Video decoding is unavailable.
+            if (params->frameGen.multiplier >= 2) {
+                return nullptr;
+            }
+#endif
             return new D3D11VARenderer(pass);
 #endif
 #ifdef Q_OS_DARWIN

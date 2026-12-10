@@ -78,6 +78,9 @@
 #define SER_VRRTOLERANCEUS "vrrtoleranceus"
 #define SER_SMOOTHVRRFRAMETIMING "smoothvrrframetiming"
 #define SER_FIXEDREFRESHPACING "fixedrefreshpacing"
+#define SER_FRAMEGENMULTIPLIER "framegenmultiplier"
+#define SER_FRAMEGENFLOWSCALE "framegenflowscale"
+#define SER_FRAMEGENPERFORMANCE "framegenperformance"
 
 #define SER_PROFILE_VERSION "profiles/version"
 #define SER_ACTIVE_PROFILE "activeProfileId"
@@ -182,6 +185,9 @@ void StreamingPreferences::loadLegacySettings(QSettings& settings)
     }.resolved(vrrLatencyMode);
     smoothVrrFrameTiming = settings.value(SER_SMOOTHVRRFRAMETIMING, true).toBool();
     fixedRefreshPacing = settings.value(SER_FIXEDREFRESHPACING, false).toBool();
+    frameGenMultiplier = qBound(1, settings.value(SER_FRAMEGENMULTIPLIER, 1).toInt(), 4);
+    frameGenFlowScale = qBound(25, settings.value(SER_FRAMEGENFLOWSCALE, 100).toInt(), 100);
+    frameGenPerformance = settings.value(SER_FRAMEGENPERFORMANCE, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
@@ -424,6 +430,9 @@ QVariantMap StreamingPreferences::profileSettings() const
         {SER_VRRTOLERANCEUS, m_VrrTimingOptions.toleranceUs},
         {SER_SMOOTHVRRFRAMETIMING, smoothVrrFrameTiming},
         {SER_FIXEDREFRESHPACING, fixedRefreshPacing},
+        {SER_FRAMEGENMULTIPLIER, frameGenMultiplier},
+        {SER_FRAMEGENFLOWSCALE, frameGenFlowScale},
+        {SER_FRAMEGENPERFORMANCE, frameGenPerformance},
     };
 }
 
@@ -460,6 +469,9 @@ QVariantMap StreamingPreferences::defaultProfileSettings() const
         {SER_VRRTOLERANCEUS, VrrTimingOptions::preset(VLM_BALANCED).toleranceUs},
         {SER_SMOOTHVRRFRAMETIMING, true},
         {SER_FIXEDREFRESHPACING, false},
+        {SER_FRAMEGENMULTIPLIER, 1},
+        {SER_FRAMEGENFLOWSCALE, 100},
+        {SER_FRAMEGENPERFORMANCE, false},
     };
     defaults.insert(SER_BITRATE, getDefaultBitrate(1920, 1080, 60, false, VCC_AUTO, false));
     return defaults;
@@ -543,6 +555,9 @@ void StreamingPreferences::applyProfileSettings(const QVariantMap& values)
     }.resolved(vrrLatencyMode);
     smoothVrrFrameTiming = value(SER_SMOOTHVRRFRAMETIMING).toBool();
     fixedRefreshPacing = value(SER_FIXEDREFRESHPACING).toBool();
+    frameGenMultiplier = boundedInt(SER_FRAMEGENMULTIPLIER, 1, 4, 1);
+    frameGenFlowScale = boundedInt(SER_FRAMEGENFLOWSCALE, 25, 100, 100);
+    frameGenPerformance = value(SER_FRAMEGENPERFORMANCE).toBool();
 
     const int defaultBitrate = getDefaultBitrate(width, height, fps, enableYUV444,
                                                   videoCodecConfig, enableHdr);
@@ -734,6 +749,8 @@ void StreamingPreferences::emitProfileSettingChanges(const QVariantMap& oldValue
         changed(SER_VRRHISTORYSECONDS) || changed(SER_VRRTOLERANCEUS)) emit vrrTimingChanged();
     if (changed(SER_SMOOTHVRRFRAMETIMING)) emit smoothVrrFrameTimingChanged();
     if (changed(SER_FIXEDREFRESHPACING)) emit fixedRefreshPacingChanged();
+    if (changed(SER_FRAMEGENMULTIPLIER) || changed(SER_FRAMEGENFLOWSCALE) ||
+        changed(SER_FRAMEGENPERFORMANCE)) emit frameGenerationChanged();
 
     m_ApplyingProfile = false;
     emit applyingProfileChanged();
@@ -1067,6 +1084,7 @@ QString integrationCategory(const QString& name)
                      "swapMouseButtons", "backgroundGamepad", "reverseScrollDirection", "swapFaceButtons",
                      "captureSysKeysMode"}.contains(name)) return "Controller & Input";
     if (name.startsWith("vrr") || name == "smoothVrrFrameTiming") return "VRR Advanced";
+    if (name.startsWith("frameGen")) return "Video & Display";
     if (QSet<QString>{"width", "height", "fps", "bitrateKbps", "autoAdjustBitrate", "enableVsync",
                      "framePacing", "fixedRefreshPacing", "videoCodecConfig", "enableHdr", "enableYUV444", "windowMode",
                      "enableVrr"}.contains(name)) return "Video & Display";
@@ -1081,6 +1099,8 @@ QPair<int, int> integrationBounds(const QString& name)
     if (name == "fps") return {1, 1000};
     if (name == "bitrateKbps") return {1, 10000000};
     if (name == "packetSize") return {0, 65535};
+    if (name == "frameGenMultiplier") return {1, 4};
+    if (name == "frameGenFlowScale") return {25, 100};
     if (name == "vrrLatencyMode") return {0, 2};
     if (name == "micEchoCancel") return {0, 2};
     if (name == "vrrBufferPerMille") return {250, 4000};

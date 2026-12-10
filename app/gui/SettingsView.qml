@@ -1214,6 +1214,77 @@ Flickable {
                     ToolTip.text: qsTr("Evens out uneven host frame timing (for example a game alternating short and long frames) by moving frames by up to a few milliseconds. Turn off to follow the host's timestamps exactly.")
                 }
 
+                Row {
+                    spacing: 5
+                    width: parent.width
+                    visible: Qt.platform.os === "windows"
+
+                    Label {
+                        text: qsTr("Frame generation:")
+                        font.pointSize: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    AutoResizingComboBox {
+                        id: frameGenComboBox
+                        textRole: "text"
+                        model: ListModel {
+                            ListElement { text: qsTr("Off"); val: 1 }
+                            ListElement { text: qsTr("2x"); val: 2 }
+                            ListElement { text: qsTr("3x"); val: 3 }
+                            ListElement { text: qsTr("4x"); val: 4 }
+                        }
+                        currentIndex: Math.max(0, Math.min(3, StreamingPreferences.frameGenMultiplier - 1))
+                        onActivated: {
+                            StreamingPreferences.frameGenMultiplier = model.get(currentIndex).val
+                        }
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 10000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Shows generated frames between the streamed ones, using the pyrolight-lsfg plugin next to Pyrolight.exe and lsfg-vk.dll from Lossless Scaling. Uses the Vulkan renderer and adds up to one stream frame of latency. Set the display refresh rate to at least the stream frame rate times the multiplier, and keep frame pacing and VRR off.")
+                    }
+
+                    AutoResizingComboBox {
+                        id: frameGenFlowComboBox
+                        visible: StreamingPreferences.frameGenMultiplier > 1
+                        textRole: "text"
+                        model: ListModel {
+                            ListElement { text: qsTr("Flow 100%"); val: 100 }
+                            ListElement { text: qsTr("Flow 75%"); val: 75 }
+                            ListElement { text: qsTr("Flow 50%"); val: 50 }
+                            ListElement { text: qsTr("Flow 25%"); val: 25 }
+                        }
+                        currentIndex: {
+                            var scale = StreamingPreferences.frameGenFlowScale
+                            return scale >= 88 ? 0 : scale >= 63 ? 1 : scale >= 38 ? 2 : 3
+                        }
+                        onActivated: {
+                            StreamingPreferences.frameGenFlowScale = model.get(currentIndex).val
+                        }
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 8000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Resolution of the motion estimation. Lower values cost less GPU time; use them at 4K or on slower GPUs.")
+                    }
+
+                    CheckBox {
+                        visible: StreamingPreferences.frameGenMultiplier > 1
+                        hoverEnabled: true
+                        text: qsTr("Performance mode")
+                        font.pointSize: 12
+                        checked: StreamingPreferences.frameGenPerformance
+                        onCheckedChanged: {
+                            if (!StreamingPreferences.applyingProfile) {
+                                StreamingPreferences.frameGenPerformance = checked
+                            }
+                        }
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 8000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Uses a lighter generation model, with lower quality, for slower GPUs.")
+                    }
+                }
+
                 CheckBox {
                     id: benqGr10Check
                     // Rechecked while VRR is on, so a dock connected later appears

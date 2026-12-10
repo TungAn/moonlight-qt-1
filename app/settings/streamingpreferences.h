@@ -188,6 +188,11 @@ public:
     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
+    // Frame generation through an optional plugin in the Windows Vulkan
+    // renderer; a multiplier of 1 disables it
+    Q_PROPERTY(int frameGenMultiplier MEMBER frameGenMultiplier NOTIFY frameGenerationChanged)
+    Q_PROPERTY(int frameGenFlowScale MEMBER frameGenFlowScale NOTIFY frameGenerationChanged)
+    Q_PROPERTY(bool frameGenPerformance MEMBER frameGenPerformance NOTIFY frameGenerationChanged)
     Q_PROPERTY(bool connectionWarnings MEMBER connectionWarnings NOTIFY connectionWarningsChanged)
     Q_PROPERTY(bool configurationWarnings MEMBER configurationWarnings NOTIFY configurationWarningsChanged)
     Q_PROPERTY(bool richPresence MEMBER richPresence NOTIFY richPresenceChanged)
@@ -269,6 +274,9 @@ public:
     bool absoluteMouseMode;
     bool absoluteTouchMode;
     bool framePacing;
+    int frameGenMultiplier;
+    int frameGenFlowScale;
+    bool frameGenPerformance;
     bool connectionWarnings;
     bool configurationWarnings;
     bool richPresence;
@@ -333,6 +341,7 @@ signals:
     void uiDisplayModeChanged();
     void windowModeChanged();
     void framePacingChanged();
+    void frameGenerationChanged();
     void connectionWarningsChanged();
     void configurationWarningsChanged();
     void richPresenceChanged();

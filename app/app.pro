@@ -386,6 +386,13 @@ libplacebo {
         streaming/video/ffmpeg-renderers/plvk.h \
         streaming/video/ffmpeg-renderers/plvkcolorrange.h
 
+    win32 {
+        SOURCES += streaming/video/ffmpeg-renderers/plvkframegen.cpp
+        HEADERS += \
+            streaming/video/ffmpeg-renderers/plvkframegen.h \
+            streaming/video/ffmpeg-renderers/framegen/pyrolight_framegen.h
+    }
+
     macx {
         SOURCES += streaming/video/ffmpeg-renderers/plvk_objc.mm
     }

@@ -37,6 +37,7 @@ Related repositories:
 | `app/streaming/session.cpp` | Stream launch, format selection, decoder creation, PyroWave launch checks |
 | `app/streaming/video/pyrowave*.{h,cpp}` | PyroWave decoder, native frame and color rules, record-framed adapter |
 | `app/streaming/video/ffmpeg-renderers/plvk.*` | libplacebo Vulkan renderer shared with the PyroWave decoder; Linux VRR presenter |
+| `app/streaming/video/ffmpeg-renderers/plvkframegen.*`, `framegen/` | Windows frame generation through an optional plugin (MIT C interface) |
 | `app/streaming/video/ffmpeg-renderers/pacer/vrr*`, `pacer/vrr/`, `app/streaming/vrrratepolicy.*` | VRR timing controller, pacing worker, diagnostics and stream-rate choices |
 | `app/streaming/input/gamepad.cpp`, `controllerinputstate.h`, `gamescopeinputfocus.*`, `gamepadidentity.h`, `gamepadfeedback.h` | Controller ownership/rearming, Gamescope global input owner, arrival, button mapping, DualSense Edge identity, host feedback slot bounds |
 | `app/settings/streamingpreferences.*`, `bitratecalculator.h` | Preferences, streaming profiles, PyroWave availability and default bitrate |
@@ -64,6 +65,7 @@ Everything else under `app/` is upstream Moonlight code.
 | Build, tests, release | `CONTRIBUTING.md`; `.github/workflows/` for exact CI steps |
 | Decoder, renderer, color, bitrate, PyroWave pin | `docs/PYROWAVE.md` |
 | VRR presentation, timing controller, `clientVrrRequested` | `docs/VRR.md` |
+| Windows frame generation plugin interface and renderer hook | `docs/FRAME_GENERATION.md` |
 | Dialects, receive buffers, calibration | `docs/PYROWAVE_NETWORKING.md` |
 | Linux Wayland/X11 selection, AppImage graphics-stack packaging | `docs/LINUX_DISPLAY.md` |
 | Linux distribution packages, dependencies, icon name | `docs/LINUX_PACKAGES.md` |

@@ -342,6 +342,18 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
     params.vds = vds;
     params.renderer = renderer;
 
+    params.frameGen = FRAMEGEN_PARAMETERS{};
+    params.frameGen.multiplier = 1;
+#ifdef Q_OS_WIN32
+    {
+        // Probes use the same setting so they pick the renderer playback uses
+        const StreamingPreferences* prefs = StreamingPreferences::get();
+        params.frameGen.multiplier = prefs->frameGenMultiplier;
+        params.frameGen.flowScale = prefs->frameGenFlowScale / 100.0f;
+        params.frameGen.performanceMode = prefs->frameGenPerformance;
+    }
+#endif
+
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "V-sync %s",
                 enableVsync ? "enabled" : "disabled");

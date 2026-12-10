@@ -129,6 +129,15 @@ VRR currently requires Linux and the Vulkan renderer.
 If a requirement is not met, the performance overlay shows why. See
 [VRR presentation](docs/VRR.md) for details.
 
+## Frame generation (Windows)
+
+Pyrolight can show generated frames between the streamed ones in the Vulkan
+renderer through an optional plugin that uses Lossless Scaling's shaders.
+Put `pyrolight-lsfg.dll` next to `Pyrolight.exe`, keep Lossless Scaling
+installed through Steam, and choose **Frame generation** in **Settings**. Set
+the display refresh rate to at least the stream frame rate times the
+multiplier. See [Frame generation](docs/FRAME_GENERATION.md).
+
 ## Audio quality
 
 **Audio quality** in Settings (or `--audio-quality`) applies to every video
@@ -212,6 +221,7 @@ from a terminal and capture its output.
 ## Documentation
 
 - [VRR presentation](docs/VRR.md)
+- [Frame generation](docs/FRAME_GENERATION.md)
 - [PyroWave network tuning and calibration](docs/PYROWAVE_NETWORKING.md)
 - [Native controllers](docs/NATIVE_CONTROLLERS.md)
 - [Linux display backends and AppImage packaging](docs/LINUX_DISPLAY.md)
