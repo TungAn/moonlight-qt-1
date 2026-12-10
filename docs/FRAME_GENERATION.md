@@ -68,10 +68,9 @@ Interpolation needs the next real frame, so the source frame is shown
 
 Frame generation never blocks a stream. A missing plugin or shader DLL, a
 device without the external-handle extensions, VRR presentation, fixed-refresh
-pacing or a plugin
-error is logged and the stream renders without it. An error during a stream
-signals the shared semaphore past every pending wait, destroys the context
-and disables frame generation until the renderer is recreated.
+pacing or a plugin error is logged and the stream renders without it. An error
+during a stream signals the shared semaphore past every pending wait, destroys
+the context and disables frame generation until the renderer is recreated.
 
 ## Validation
 

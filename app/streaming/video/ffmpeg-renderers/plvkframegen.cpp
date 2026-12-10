@@ -832,9 +832,9 @@ bool PlVkFrameGenerator::process(pl_renderer renderer, const pl_frame& source, O
         const uint32_t waitCount = m_LastReadyValue != 0 ? 2 : 1;
         const uint64_t sourceReady = ++m_SyncValue;
         const uint64_t copied = ++m_LocalValue;
-        const VkSemaphore signals[] = { m_Sync, m_Local };
+        const VkSemaphore signalList[] = { m_Sync, m_Local };
         const uint64_t signalValues[] = { sourceReady, copied };
-        if (!submitCopy(cmd, waits, waitValues, waitCount, signals, signalValues, 2)) {
+        if (!submitCopy(cmd, waits, waitValues, waitCount, signalList, signalValues, 2)) {
             abortIteration();
             return false;
         }
@@ -896,9 +896,9 @@ bool PlVkFrameGenerator::process(pl_renderer renderer, const pl_frame& source, O
         const bool moreFrames = k + 1 < total;
         const uint64_t copied = ++m_LocalValue;
         const uint64_t frameRead = moreFrames ? ++m_SyncValue : 0;
-        const VkSemaphore signals[] = { m_Local, m_Sync };
+        const VkSemaphore signalList[] = { m_Local, m_Sync };
         const uint64_t signalValues[] = { copied, frameRead };
-        if (!submitCopy(cmd, waits, waitValues, 2, signals, signalValues, moreFrames ? 2 : 1)) {
+        if (!submitCopy(cmd, waits, waitValues, 2, signalList, signalValues, moreFrames ? 2 : 1)) {
             abortIteration();
             return false;
         }
