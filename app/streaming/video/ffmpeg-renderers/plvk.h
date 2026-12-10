@@ -202,10 +202,18 @@ private:
     int m_FrameGenMultiplier = 1;
     std::atomic<uint64_t> m_FrameGenPresented { 0 };
     std::atomic<uint64_t> m_FrameGenGenerated { 0 };
+    // Render thread time per source frame: generation and copies, and the whole
+    // frame including presents
+    std::atomic<uint64_t> m_FrameGenSourceFrames { 0 };
+    std::atomic<uint64_t> m_FrameGenProcessUs { 0 };
+    std::atomic<uint64_t> m_FrameGenTotalUs { 0 };
     // Previous overlay sample, used only by the decoder thread
     uint64_t m_FrameGenStatsUs = 0;
     uint64_t m_FrameGenStatsPresented = 0;
     uint64_t m_FrameGenStatsGenerated = 0;
+    uint64_t m_FrameGenStatsSourceFrames = 0;
+    uint64_t m_FrameGenStatsProcessUs = 0;
+    uint64_t m_FrameGenStatsTotalUs = 0;
 #endif
 
     // VRR presentation state, used only by the pacing worker thread.

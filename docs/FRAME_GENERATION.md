@@ -34,9 +34,12 @@ The settings belong to the streaming profile. They are read when the renderer
 is created, so they apply from the next stream.
 
 The performance overlay (Ctrl+Alt+Shift+S) shows a
-`Frame generation Nx` line with the presented and generated frame rates, or
-says why frame generation is unavailable or stopped. When a renderer closes,
-the log records how many frames were presented and generated.
+`Frame generation Nx` line with the presented and generated frame rates and a
+timing line: the render thread time spent generating (including waiting for
+the previous generation to finish on the GPU) and its total time per source
+frame, which must stay below the source frame interval. When frame
+generation is unavailable or stopped, the line says so. When a renderer
+closes, the log records the frame counts and average times.
 
 ## Design
 
@@ -54,7 +57,10 @@ the log records how many frames were presented and generated.
    previous and the current source frame, and each one is copied out into a
    renderer texture.
 3. The generated frames and then the source frame are drawn with overlays and
-   presented, spread evenly over the measured source frame interval.
+   presented. With V-Sync (a FIFO present mode) they are presented back to
+   back and the swapchain shows one per refresh, as the lsfg-vk Vulkan layer
+   does; other present modes spread them evenly over the measured source frame
+   interval on the CPU.
 
 Copies run on libplacebo's graphics queue under its queue lock and
 synchronize with libplacebo through `pl_vulkan_hold_ex()` and

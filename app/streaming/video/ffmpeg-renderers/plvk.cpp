@@ -192,9 +192,12 @@ PlVkRenderer::~PlVkRenderer()
         // Frame generation textures and queue work belong to this device
         if (m_FrameGenState != FgNotRequested) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Frame generation summary: %llu frames presented, %llu of them generated",
+                        "Frame generation summary: %llu frames presented, %llu of them generated; "
+                        "average %.2f ms generating and %.2f ms per source frame",
                         (unsigned long long)m_FrameGenPresented.load(),
-                        (unsigned long long)m_FrameGenGenerated.load());
+                        (unsigned long long)m_FrameGenGenerated.load(),
+                        m_FrameGenSourceFrames ? m_FrameGenProcessUs / 1000.0 / m_FrameGenSourceFrames : 0.0,
+                        m_FrameGenSourceFrames ? m_FrameGenTotalUs / 1000.0 / m_FrameGenSourceFrames : 0.0);
         }
         m_FrameGen.reset();
 #endif
@@ -1493,6 +1496,12 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
     // interval until the next one, evenly spaced and followed by the source
     // frame itself. This delays the source frame by (N-1)/N of an interval,
     // which interpolation needs: it shows frames between two real ones.
+    //
+    // With a FIFO present mode (V-Sync) the swapchain shows one frame per
+    // refresh, so the frames are presented back to back and the swapchain
+    // spaces them; timing them on the CPU as well would make presents miss
+    // refreshes. Other present modes show frames as soon as they are
+    // presented, so they are spaced on the CPU across the measured interval.
     const uint64_t arrivalUs = LiGetMicroseconds();
     const double nominalUs = 1000000.0 / m_MaxVideoFps;
     if (m_FrameGenLastSourceUs != 0) {
@@ -1507,6 +1516,9 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
     }
     m_FrameGenLastSourceUs = arrivalUs;
 
+    const bool swapchainPaced = m_VkPresentMode == VK_PRESENT_MODE_FIFO_KHR ||
+                                m_VkPresentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+
     PlVkFrameGenerator::Output output;
     if (!m_FrameGen->process(m_Renderer, mappedFrame, output)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -1516,15 +1528,22 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
         return false;
     }
 
+    const uint64_t processedUs = LiGetMicroseconds();
+    m_FrameGenProcessUs += processedUs - arrivalUs;
+    m_FrameGenSourceFrames++;
+
     const int count = output.generatedCount + 1;
     const double stepUs = m_FrameGenIntervalUs / count;
     for (int i = 0; i < count; i++) {
         if (i > 0) {
-            waitUntilUs(arrivalUs + (uint64_t)(i * stepUs));
+            if (!swapchainPaced) {
+                waitUntilUs(arrivalUs + (uint64_t)(i * stepUs));
+            }
 
             // waitToRender() started the first swapchain frame
             if (!pl_swapchain_start_frame(m_Swapchain, &m_SwapchainFrame)) {
                 // Occluded or being resized: skip the rest of this interval
+                m_FrameGenTotalUs += LiGetMicroseconds() - arrivalUs;
                 return true;
             }
             m_HasPendingSwapchainFrame = true;
@@ -1558,6 +1577,7 @@ bool PlVkRenderer::renderGeneratedFrames(pl_frame& mappedFrame)
             m_FrameGenGenerated++;
         }
     }
+    m_FrameGenTotalUs += LiGetMicroseconds() - arrivalUs;
     return true;
 }
 #endif
@@ -1636,23 +1656,37 @@ int PlVkRenderer::formatOverlayStats(char* output, int length)
     const uint64_t now = LiGetMicroseconds();
     const uint64_t presented = m_FrameGenPresented.load();
     const uint64_t generated = m_FrameGenGenerated.load();
+    const uint64_t sourceFrames = m_FrameGenSourceFrames.load();
+    const uint64_t processUs = m_FrameGenProcessUs.load();
+    const uint64_t totalUs = m_FrameGenTotalUs.load();
     double presentedFps = 0;
     double generatedFps = 0;
+    double processMs = 0;
+    double totalMs = 0;
     if (m_FrameGenStatsUs != 0 && now > m_FrameGenStatsUs) {
         const double seconds = (now - m_FrameGenStatsUs) / 1000000.0;
         presentedFps = (presented - m_FrameGenStatsPresented) / seconds;
         generatedFps = (generated - m_FrameGenStatsGenerated) / seconds;
     }
+    if (sourceFrames > m_FrameGenStatsSourceFrames) {
+        const double frames = (double)(sourceFrames - m_FrameGenStatsSourceFrames);
+        processMs = (processUs - m_FrameGenStatsProcessUs) / frames / 1000.0;
+        totalMs = (totalUs - m_FrameGenStatsTotalUs) / frames / 1000.0;
+    }
     m_FrameGenStatsUs = now;
     m_FrameGenStatsPresented = presented;
     m_FrameGenStatsGenerated = generated;
+    m_FrameGenStatsSourceFrames = sourceFrames;
+    m_FrameGenStatsProcessUs = processUs;
+    m_FrameGenStatsTotalUs = totalUs;
 
     int written;
     switch (state) {
     case FgActive:
         written = SDL_snprintf(output, length,
-                               "Frame generation %dx: %.2f FPS presented (%.2f generated)\n",
-                               m_FrameGenMultiplier, presentedFps, generatedFps);
+                               "Frame generation %dx: %.2f FPS presented (%.2f generated)\n"
+                               "Frame generation time: %.2f ms generating, %.2f ms per source frame\n",
+                               m_FrameGenMultiplier, presentedFps, generatedFps, processMs, totalMs);
         break;
     case FgUnavailable:
         written = SDL_snprintf(output, length,
